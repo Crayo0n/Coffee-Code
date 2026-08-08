@@ -5,9 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 import { productosService } from '../../services/productosService';
 import { pedidosService } from '../../services/pedidosService';
-import { mesasService } from '../../services/mesasService';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import CustomAlert from '../../components/Alert';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 const PRODUCT_IMAGES = {
   'espresso_intenso.png': require('../../../assets/productos/espresso_intenso.png'),
@@ -34,9 +34,16 @@ export default function CrearPedidoScreen() {
   
   const navigation = useNavigation();
   const route = useRoute();
-  const mesaId = route.params?.mesaId || 1;
+  const mesaId = route.params?.mesaId;
+  const mesaNumber = route.params?.mesaNumber ?? mesaId;
 
   useEffect(() => {
+    if (!mesaId) {
+      setLoading(false);
+      showAlert('Selecciona una mesa', 'Abre el mapa y elige una mesa disponible.', 'info', () => navigation.navigate('Mesas'));
+      return;
+    }
+
     const fetchData = async () => {
       try {
         const [prodData, catData] = await Promise.all([
@@ -96,10 +103,9 @@ export default function CrearPedidoScreen() {
       };
 
       const newPedido = await pedidosService.createPedido(pedidoData);
-      await mesasService.updateStatus(mesaId, { status: 'ocupada' });
       navigation.navigate('DetallePedido', { id: newPedido.id });
     } catch (error) {
-      showAlert('Error', 'No se pudo crear el pedido, inténtalo de nuevo.', 'error');
+      showAlert('No se pudo crear el pedido', getApiErrorMessage(error, 'Inténtalo de nuevo.'), 'error');
       console.error(error);
     } finally {
       setIsSubmitting(false);
@@ -116,7 +122,7 @@ export default function CrearPedidoScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 16 }}>
           <Text style={styles.title}>Nuevo Pedido</Text>
-          <Text style={styles.subtitle}>Mesa {mesaId}</Text>
+          <Text style={styles.subtitle}>Mesa {mesaNumber}</Text>
         </View>
       </View>
 

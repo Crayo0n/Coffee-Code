@@ -26,12 +26,15 @@ def cobrar_pedido(
     current_user: Colaborador = Depends(get_current_user)
 ):
     # 1. Obtener el pedido
-    pedido = db.query(Pedido).filter(Pedido.id == cobro_in.order_id).first()
+    pedido = db.query(Pedido).filter(Pedido.id == cobro_in.order_id).with_for_update().first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
         
     if pedido.status == "PAGADO":
         raise HTTPException(status_code=400, detail="Este pedido ya ha sido cobrado previamente")
+
+    if pedido.status == "CANCELADO":
+        raise HTTPException(status_code=409, detail="No se puede cobrar un pedido cancelado")
         
     # 2. Calcular subtotal de consumo dinámicamente sumando productos
     subtotal = Decimal("0.00")
@@ -61,7 +64,7 @@ def cobrar_pedido(
     pedido.status = "PAGADO"
     
     # 6. Liberar la mesa física
-    pedido.mesa.status = "Libre"
+    pedido.mesa.status = "available"
     
     db.commit()
     db.refresh(ticket)

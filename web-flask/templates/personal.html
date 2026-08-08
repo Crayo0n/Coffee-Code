@@ -18,22 +18,30 @@
   </div>
 
   <!-- Barra de herramientas de tabla -->
-  <div class="dashboard-card" style="margin-bottom: 25px; padding: 20px;">
+  <div class="dashboard-card personnel-card">
     <div class="table-toolbar">
       <div class="search-box">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
         </svg>
-        <input type="text" placeholder="Buscar colaborador por nombre..." id="userInputSearch" onkeyup="filterUsersTable()">
+        <input type="search" placeholder="Buscar por nombre o correo" id="userInputSearch" oninput="filterUsersTable(true)" autocomplete="off">
       </div>
-      <div class="toolbar-filters">
-        <select id="userRoleFilter" onchange="filterUsersTable()">
-          <option value="ALL">Todos los Roles</option>
-          <option value="ADMINISTRADOR">Administrador</option>
-          <option value="COCINA">Cocina</option>
-          <option value="CAJA">Caja</option>
-          <option value="MESERO">Mesero</option>
-        </select>
+      <div class="personnel-role-filters" role="group" aria-label="Filtrar colaboradores por rol">
+        <button type="button" class="personnel-role-filter active" data-role-filter="ALL" aria-pressed="true" onclick="setUserRoleFilter('ALL')">
+          <i class="fas fa-users"></i><span>Todos</span><strong data-role-count="ALL">0</strong>
+        </button>
+        <button type="button" class="personnel-role-filter" data-role-filter="ADMINISTRADOR" aria-pressed="false" onclick="setUserRoleFilter('ADMINISTRADOR')">
+          <i class="fas fa-user-shield"></i><span>Admin</span><strong data-role-count="ADMINISTRADOR">0</strong>
+        </button>
+        <button type="button" class="personnel-role-filter" data-role-filter="MESERO" aria-pressed="false" onclick="setUserRoleFilter('MESERO')">
+          <i class="fas fa-bell-concierge"></i><span>Mesero</span><strong data-role-count="MESERO">0</strong>
+        </button>
+        <button type="button" class="personnel-role-filter" data-role-filter="COCINA" aria-pressed="false" onclick="setUserRoleFilter('COCINA')">
+          <i class="fas fa-fire-burner"></i><span>Cocina</span><strong data-role-count="COCINA">0</strong>
+        </button>
+        <button type="button" class="personnel-role-filter" data-role-filter="CAJA" aria-pressed="false" onclick="setUserRoleFilter('CAJA')">
+          <i class="fas fa-cash-register"></i><span>Caja</span><strong data-role-count="CAJA">0</strong>
+        </button>
       </div>
     </div>
 
@@ -51,13 +59,8 @@
           </tr>
         </thead>
         <tbody id="usersTableBody">
-          {% if not users %}
-          <tr>
-            <td colspan="6" style="text-align: center; color: var(--color-muted); padding: 20px;">No hay colaboradores registrados</td>
-          </tr>
-          {% else %}
-            {% for user in users %}
-            <tr>
+          {% for user in users %}
+            <tr class="personnel-user-row" data-user-row data-name="{{ user.name|lower|e }}" data-email="{{ user.email|lower|e }}" data-role="{{ user.role|upper|e }}">
               <td>
                 <div class="user-cell">
                   <div class="user-cell-avatar" style="background-color: var(--color-primary); color: white; display: flex; align-items: center; justify-content: center; font-weight: bold;">
@@ -86,23 +89,45 @@
               </td>
               <td style="text-align: right; white-space: nowrap;">
                 {% set user_photo = user.photo or '' %}
+                {% set is_primary_admin = user.email|lower == 'mau@coffeecode.com' %}
+                {% set current_is_primary_admin = session['user'].get('email', '')|lower == 'mau@coffeecode.com' %}
+                {% if not is_primary_admin or current_is_primary_admin %}
                 <button class="btn-icon" style="color: var(--color-primary); vertical-align: middle;" title="Editar Colaborador"
-                  onclick="openEditUserModal('{{ user.id }}', '{{ user.name }}', '{{ user.email }}', '{{ user.role }}', '{{ user.shift }}', '{{ user_photo }}')">
+                  onclick='openEditUserModal({{ user.id|tojson }}, {{ user.name|tojson }}, {{ user.email|tojson }}, {{ user.role|tojson }}, {{ user.shift|tojson }}, {{ user_photo|tojson }}, {{ is_primary_admin|tojson }})'>
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="18" height="18">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
                 </button>
+                {% endif %}
+                {% if is_primary_admin %}
+                <span class="btn-icon protected-admin-lock" title="{% if current_is_primary_admin %}Solo puedes cambiar tu contraseña{% else %}Solo el administrador principal puede cambiar su contraseña{% endif %}" aria-label="Cuenta protegida"><i class="fas fa-shield-halved"></i></span>
+                {% else %}
                 <a class="btn-icon" style="color: var(--color-danger); vertical-align: middle;" title="Eliminar Colaborador" href="#" onclick="event.preventDefault(); showConfirmModal('Eliminar Colaborador', '¿Estás seguro de eliminar a {{ user.name }}?', '/personal/eliminar/{{ user.id }}');">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="18" height="18">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
                 </a>
+                {% endif %}
               </td>
             </tr>
-            {% endfor %}
-          {% endif %}
+          {% endfor %}
+          <tr id="usersEmptyState" class="personnel-empty-state" {% if users %}hidden{% endif %}>
+            <td colspan="6">
+              <span><i class="fas fa-user-slash"></i></span>
+              <strong>No encontramos colaboradores</strong>
+              <small>Prueba con otro nombre, correo o filtro de rol.</small>
+            </td>
+          </tr>
         </tbody>
       </table>
+    </div>
+    <div class="personnel-pagination" id="usersPagination" aria-label="Paginación de colaboradores">
+      <p id="usersPaginationSummary">Mostrando 0 colaboradores</p>
+      <div class="personnel-pagination-controls">
+        <button type="button" id="usersPreviousPage" onclick="changeUsersPage(-1)" aria-label="Página anterior"><i class="fas fa-chevron-left"></i></button>
+        <div id="usersPaginationPages" class="personnel-pagination-pages"></div>
+        <button type="button" id="usersNextPage" onclick="changeUsersPage(1)" aria-label="Página siguiente"><i class="fas fa-chevron-right"></i></button>
+      </div>
     </div>
   </div>
 </section>
@@ -111,85 +136,110 @@
      MODAL: AGREGAR O EDITAR COLABORADOR
      ========================================== -->
 <div class="modal-overlay" id="userModalOverlay">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 id="modalUserTitle">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="22" height="22" style="color: var(--color-primary); flex-shrink: 0; margin-right: 8px;">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-        </svg>
-        <span id="modalUserTitleText">Registrar Nuevo Colaborador</span>
-      </h3>
-      <button class="btn-close-modal" onclick="closeUserModal()">&times;</button>
+  <div class="modal-card entity-modal-card" role="dialog" aria-modal="true" aria-labelledby="modalUserTitleText">
+    <div class="modal-header entity-modal-header">
+      <div class="entity-modal-heading">
+        <span class="entity-modal-icon entity-modal-icon-user"><i class="fas fa-user-plus"></i></span>
+        <div>
+          <span class="entity-modal-eyebrow" id="modalUserModeText">Nuevo colaborador</span>
+          <h3 id="modalUserTitleText">Agregar colaborador</h3>
+          <p id="modalUserDescription">Crea su identidad, puesto y acceso al sistema.</p>
+        </div>
+      </div>
+      <button class="btn-close-modal" type="button" onclick="closeUserModal()" aria-label="Cerrar">&times;</button>
     </div>
-    <form id="userRegisterForm" method="POST" action="/personal/crear">
+    <form id="userRegisterForm" method="POST" action="/personal/crear" novalidate data-password-required="true">
       <input type="hidden" id="editUserId" name="_user_id" value="">
-      <div class="modal-body">
+      <div class="modal-body entity-modal-body">
         
         <!-- Sección 1: Información Personal -->
-        <div class="modal-section">
-          <div class="modal-section-title">Información Personal</div>
+        <section class="modal-section entity-form-section" id="userIdentitySection">
+          <div class="entity-section-heading"><span><i class="far fa-address-card"></i></span><div><strong>Identidad del colaborador</strong><small>Datos visibles en el panel y la aplicación móvil.</small></div></div>
           
-          <div class="form-group">
-            <label>Foto de Perfil</label>
-            <div class="photo-upload-container">
+          <div class="form-group entity-photo-field">
+            <label>Foto de perfil</label>
+            <div class="photo-upload-container entity-photo-upload">
               <div class="photo-preview-circle" id="userPhotoPreview">
                 <span id="userPhotoPlaceholder">CC</span>
               </div>
               <div class="upload-btn-wrapper">
-                <label class="btn-upload" for="newUserPhotoFile">Seleccionar Imagen</label>
-                <input type="file" id="newUserPhotoFile" accept="image/*" onchange="previewUserPhoto(event)">
-                <span class="upload-instructions">Recomendado: 1:1, JPG o PNG</span>
+                <label class="btn-upload" for="newUserPhotoFile"><i class="fas fa-cloud-arrow-up"></i> Seleccionar imagen</label>
+                <input type="file" id="newUserPhotoFile" accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif" onchange="previewUserPhoto(event)">
+                <span class="upload-instructions">Formato 1:1 recomendado · JPG, PNG, WebP o GIF · máximo 4 MB</span>
               </div>
               <input type="hidden" id="newUserPhotoData" name="photo">
             </div>
           </div>
 
-          <div class="form-group">
-            <label for="newUserName">Nombre Completo</label>
-            <input type="text" id="newUserName" name="name" placeholder="Ingresa el nombre completo" required>
+          <div class="entity-field-grid">
+            <div class="form-group">
+              <label for="newUserName">Nombre completo</label>
+              <input type="text" id="newUserName" name="name" placeholder="Nombre y apellidos" required>
+            </div>
+
+            <div class="form-group">
+              <label for="newUserEmail">Correo de acceso</label>
+              <input type="email" id="newUserEmail" name="email" placeholder="nombre@coffeecode.com" required>
+            </div>
           </div>
-          
-          <div class="form-group">
-            <label for="newUserEmail">Correo Electrónico</label>
-            <input type="email" id="newUserEmail" name="email" placeholder="ejemplo@coffeecode.com" required>
-          </div>
-        </div>
+        </section>
 
         <!-- Sección 2: Configuración de Puesto y Acceso -->
-        <div class="modal-section">
-          <div class="modal-section-title">Puesto y Seguridad</div>
-          
-          <div class="form-group">
-            <label for="newUserRole">Rol en el Sistema</label>
-            <select id="newUserRole" name="role" required>
-              <option value="" disabled selected>Selecciona un rol...</option>
-              <option value="ADMINISTRADOR">Administrador Web</option>
-              <option value="COCINA">Cocina (Móvil)</option>
-              <option value="CAJA">Caja (Móvil)</option>
-              <option value="MESERO">Mesero / Cliente (Móvil)</option>
-            </select>
+        <section class="modal-section entity-form-section" id="userAccessSection">
+          <div class="entity-section-heading"><span><i class="fas fa-id-badge"></i></span><div><strong>Puesto y acceso</strong><small>Asigna permisos, turno y credenciales de inicio de sesión.</small></div></div>
+          <div class="entity-field-grid" id="userAssignmentFields">
+            <div class="form-group" id="userRoleGroup">
+              <label for="newUserRole">Rol en el sistema</label>
+              <select id="newUserRole" name="role" required>
+                <option value="" disabled selected>Selecciona un rol</option>
+                <option value="ADMINISTRADOR">Administrador web</option>
+                <option value="COCINA">Cocina · móvil</option>
+                <option value="CAJA">Caja · móvil</option>
+                <option value="MESERO">Mesero · móvil</option>
+              </select>
+            </div>
+
+            <div class="form-group" id="userShiftGroup">
+              <label for="newUserShift">Turno de trabajo</label>
+              <select id="newUserShift" name="shift" required>
+                <option value="" disabled selected>Selecciona un turno</option>
+                <option value="MATUTINO">Matutino</option>
+                <option value="VESPERTINO">Vespertino</option>
+                <option value="NOCTURNO">Nocturno</option>
+              </select>
+            </div>
           </div>
 
-          <div class="form-group">
-            <label for="newUserShift">Turno de Trabajo</label>
-            <select id="newUserShift" name="shift" required>
-              <option value="" disabled selected>Selecciona un turno...</option>
-              <option value="MATUTINO">Matutino</option>
-              <option value="VESPERTINO">Vespertino</option>
-              <option value="NOCTURNO">Nocturno</option>
-            </select>
+          <div class="primary-admin-notice" id="primaryAdminNotice" hidden>
+            <span><i class="fas fa-shield-halved"></i></span>
+            <div><strong>Cuenta administradora principal protegida</strong><small>Sus datos, rol y foto no pueden modificarse. Solo tú puedes actualizar tu turno o cambiar tu contraseña.</small></div>
           </div>
 
+          <div class="entity-field-grid entity-password-grid">
           <div class="form-group" id="passwordGroup">
-            <label for="newUserPassword" id="userPasswordLabel">Contraseña Inicial</label>
-            <input type="password" id="newUserPassword" name="password" placeholder="••••••••" required>
+            <label for="newUserPassword" id="userPasswordLabel">Contraseña inicial</label>
+            <div class="password-input-shell">
+              <input type="password" id="newUserPassword" name="password" minlength="4" placeholder="Mínimo 4 caracteres" required oninput="syncUserPasswordConfirmation()">
+              <button type="button" class="password-visibility-button" onclick="togglePasswordVisibility('newUserPassword', this)" aria-label="Mostrar contraseña" aria-pressed="false"><i class="far fa-eye"></i></button>
+            </div>
+            <small class="entity-field-help" id="userPasswordHelp">La usará para iniciar sesión; podrá cambiarla después desde su perfil.</small>
           </div>
-        </div>
+
+          <div class="form-group" id="passwordConfirmationGroup">
+            <label for="newUserPasswordConfirmation" id="userPasswordConfirmationLabel">Confirmar contraseña</label>
+            <div class="password-input-shell">
+              <input type="password" id="newUserPasswordConfirmation" name="password_confirmation" minlength="4" placeholder="Repite la contraseña" required oninput="syncUserPasswordConfirmation()">
+              <button type="button" class="password-visibility-button" onclick="togglePasswordVisibility('newUserPasswordConfirmation', this)" aria-label="Mostrar confirmación" aria-pressed="false"><i class="far fa-eye"></i></button>
+            </div>
+            <small class="entity-field-help" id="userPasswordConfirmationHelp">Debe coincidir exactamente con la contraseña.</small>
+          </div>
+          </div>
+        </section>
 
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer entity-modal-footer">
         <button type="button" class="btn btn-secondary" onclick="closeUserModal()">Cancelar</button>
-        <button type="submit" class="btn btn-primary">Guardar Colaborador</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk"></i><span id="userSubmitText">Guardar colaborador</span></button>
       </div>
     </form>
   </div>

@@ -560,13 +560,13 @@
                 <!-- Custom Date Range (hidden by default unless custom is selected) -->
                 <div class="date-range-container" id="customDateRange" style="display: flex;">
                     <div class="date-input-wrap">
-                        <i class="far fa-calendar" style="color: #6b7280;"></i>
-                        <input type="date" id="kpi_start_date" value="{{ start_date or '' }}">
+                        <i class="far fa-calendar coffee-date-field-icon" aria-hidden="true"></i>
+                        <input type="text" class="coffee-date-input" data-coffee-calendar data-max-date-input="kpi_end_date" id="kpi_start_date" value="{{ start_date or '' }}" placeholder="AAAA-MM-DD" readonly aria-label="Fecha inicial de KPIs" aria-haspopup="dialog">
                     </div>
                     <span style="color: #6b7280; font-size: 12px; font-weight: bold;">A</span>
                     <div class="date-input-wrap">
-                        <i class="far fa-calendar" style="color: #6b7280;"></i>
-                        <input type="date" id="kpi_end_date" value="{{ end_date or '' }}">
+                        <i class="far fa-calendar coffee-date-field-icon" aria-hidden="true"></i>
+                        <input type="text" class="coffee-date-input" data-coffee-calendar data-min-date-input="kpi_start_date" id="kpi_end_date" value="{{ end_date or '' }}" placeholder="AAAA-MM-DD" readonly aria-label="Fecha final de KPIs" aria-haspopup="dialog">
                     </div>
                 </div>
                 
@@ -635,13 +635,13 @@
     <!-- GRÁFICAS -->
     <div class="charts-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 20px; margin-bottom: 30px;">
         <div class="kpi-card" style="display: flex; flex-direction: column; align-items: flex-start; padding: 20px; width: 100%; box-sizing: border-box;">
-            <h3 style="margin-bottom: 15px; color: var(--dark); font-size: 1.1rem;">Resumen Financiero Mensual</h3>
+            <div class="chart-heading"><div><span>Actividad real</span><h3>Ventas cobradas y tickets emitidos</h3></div><small id="chartsPeriodBadge">Este mes</small></div>
             <div style="width: 100%; height: 300px; position: relative;">
                 <canvas id="gastosGananciasChart"></canvas>
             </div>
         </div>
         <div class="kpi-card" style="display: flex; flex-direction: column; align-items: flex-start; padding: 20px; width: 100%; box-sizing: border-box;">
-            <h3 style="margin-bottom: 15px; color: var(--dark); font-size: 1.1rem;">Top Productos más Vendidos</h3>
+            <div class="chart-heading"><div><span>Catálogo</span><h3>Top productos más vendidos</h3></div><small>Por unidades</small></div>
             <div style="width: 100%; height: 300px; position: relative;">
                 <canvas id="productosChart"></canvas>
             </div>
@@ -667,13 +667,13 @@
                 
                 <div class="date-range-container" style="background: var(--primary-light);">
                     <div class="date-input-wrap">
-                        <i class="far fa-calendar" style="color: var(--primary);"></i>
-                        <input type="date" id="fecha_inicio" value="{{ start_date or '' }}">
+                        <i class="far fa-calendar coffee-date-field-icon" aria-hidden="true"></i>
+                        <input type="text" class="coffee-date-input" data-coffee-calendar data-max-date-input="fecha_fin" id="fecha_inicio" value="{{ start_date or '' }}" placeholder="AAAA-MM-DD" readonly aria-label="Fecha inicial del historial" aria-haspopup="dialog">
                     </div>
                     <span style="color: var(--gray); font-size: 12px; font-weight: bold;">A</span>
                     <div class="date-input-wrap">
-                        <i class="far fa-calendar" style="color: var(--primary);"></i>
-                        <input type="date" id="fecha_fin" value="{{ end_date or '' }}">
+                        <i class="far fa-calendar coffee-date-field-icon" aria-hidden="true"></i>
+                        <input type="text" class="coffee-date-input" data-coffee-calendar data-min-date-input="fecha_inicio" id="fecha_fin" value="{{ end_date or '' }}" placeholder="AAAA-MM-DD" readonly aria-label="Fecha final del historial" aria-haspopup="dialog">
                     </div>
                 </div>
 
@@ -902,6 +902,11 @@
 
     // Set initial preset label based on dates if available
     window.addEventListener('DOMContentLoaded', () => {
+        ['kpi_start_date', 'kpi_end_date'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', event => {
+                event.currentTarget.classList.remove('is-invalid');
+            });
+        });
         const urlParams = new URLSearchParams(window.location.search);
         const start = urlParams.get('start_date');
         const end = urlParams.get('end_date');
@@ -936,7 +941,7 @@
     function exportarVentas(formato) {
         const start = document.getElementById("fecha_inicio").value;
         const end = document.getElementById("fecha_fin").value;
-        let url = `http://localhost:8000/api/estadisticas/historial/${formato}`;
+        let url = `/api/reportes/historial/${formato}`;
         const params = new URLSearchParams();
         if (start) params.append("start_date", start);
         if (end) params.append("end_date", end);
@@ -946,21 +951,45 @@
         openDocViewer(url, formato, `Historial de Ventas (${formato.toUpperCase()})`);
     }
 
-    function exportarKPIs(formato) {
-        const start = document.getElementById("fecha_inicio").value;
-        const end = document.getElementById("fecha_fin").value;
-        let url = `http://localhost:8000/api/estadisticas/kpis/${formato}`;
-        const params = new URLSearchParams();
-        if (start) params.append("start_date", start);
-        if (end) params.append("end_date", end);
-        if (params.toString()) {
-            url += `?${params.toString()}`;
+    function requireKpiReportDates() {
+        const startInput = document.getElementById('kpi_start_date');
+        const endInput = document.getElementById('kpi_end_date');
+        const start = startInput.value;
+        const end = endInput.value;
+        startInput.classList.toggle('is-invalid', !start);
+        endInput.classList.toggle('is-invalid', !end);
+
+        if (!start || !end) {
+            showToast('Selecciona la fecha inicial y la fecha final para abrir o descargar el reporte de KPIs.', 'error');
+            (!start ? startInput : endInput).focus();
+            return null;
         }
+        if (start > end) {
+            startInput.classList.add('is-invalid');
+            endInput.classList.add('is-invalid');
+            showToast('La fecha inicial no puede ser posterior a la fecha final.', 'error');
+            startInput.focus();
+            return null;
+        }
+
+        startInput.classList.remove('is-invalid');
+        endInput.classList.remove('is-invalid');
+        return { start, end };
+    }
+
+    function exportarKPIs(formato) {
+        const range = requireKpiReportDates();
+        if (!range) return;
+        let url = `/api/reportes/kpis/${formato}`;
+        const params = new URLSearchParams();
+        params.set("start_date", range.start);
+        params.set("end_date", range.end);
+        url += `?${params.toString()}`;
         openDocViewer(url, formato, `Reporte de KPIs (${formato.toUpperCase()})`);
     }
 
     function exportarGraficas(formato) {
-        let url = `http://localhost:8000/api/estadisticas/graficas/${formato}`;
+        let url = `/api/reportes/graficas/${formato}`;
         openDocViewer(url, formato, `Reporte de Gráficas (${formato.toUpperCase()})`);
     }
 
@@ -1008,10 +1037,10 @@
     }
 
     function verDetalle(order_id) {
-        fetch(`http://localhost:8000/api/estadisticas/pedidos/${order_id}/detalles`)
+        fetch(`/api/reportes/pedidos/${order_id}/detalles`)
             .then(res => res.json())
             .then(data => {
-                if(data.error) { alert(data.error); return; }
+                if(data.error) { showToast(data.error, 'error'); return; }
                 document.getElementById('m_id').innerText = data.id_venta;
                 document.getElementById('m_fecha').innerText = data.fecha + " " + data.hora;
                 document.getElementById('m_cliente').innerText = data.cliente;
@@ -1043,7 +1072,7 @@
             })
             .catch(err => {
                 console.error(err);
-                alert("Error al obtener los detalles del ticket");
+                showToast("Error al obtener los detalles del ticket", 'error');
             });
     }
 
@@ -1052,7 +1081,7 @@
     }
 
     function imprimirTicket(order_id) {
-        let url = `http://localhost:8000/api/estadisticas/pedidos/${order_id}/ticket/pdf`;
+        let url = `/api/reportes/pedidos/${order_id}/ticket/pdf`;
         openDocViewer(url, 'pdf', `Ticket Pedido #${order_id}`);
     }
 
@@ -1069,18 +1098,40 @@
             body.innerHTML = `<iframe src="${url}" width="100%" height="100%" style="border:none;"></iframe>`;
         } else if (tipo === 'excel') {
             fetch(url)
-                .then(res => res.arrayBuffer())
+                .then(res => {
+                    if (!res.ok) throw new Error('No fue posible abrir el reporte');
+                    return res.arrayBuffer();
+                })
                 .then(ab => {
                     const workbook = XLSX.read(ab, {type: 'array'});
-                    const firstSheetName = workbook.SheetNames[0];
-                    const worksheet = workbook.Sheets[firstSheetName];
-                    const html = XLSX.utils.sheet_to_html(worksheet);
-                    
-                    body.innerHTML = html;
-                    const table = body.querySelector('table');
-                    if (table) {
-                        table.className = 'excel-table';
-                    }
+                    body.innerHTML = `
+                        <div class="excel-preview-shell">
+                            <div class="excel-preview-hero">
+                                <div class="excel-preview-icon"><i class="fas fa-file-excel"></i></div>
+                                <div><span>Vista previa del libro</span><h4>${title}</h4><p>Las gráficas nativas y editables están incluidas al descargar el archivo.</p></div>
+                                <span class="excel-preview-badge">${workbook.SheetNames.length} hoja${workbook.SheetNames.length === 1 ? '' : 's'}</span>
+                            </div>
+                            <div class="excel-sheet-tabs" id="excelSheetTabs"></div>
+                            <div class="excel-sheet-canvas" id="excelSheetCanvas"></div>
+                        </div>`;
+
+                    const tabs = body.querySelector('#excelSheetTabs');
+                    const canvas = body.querySelector('#excelSheetCanvas');
+                    const renderSheet = (sheetName, activeIndex) => {
+                        canvas.innerHTML = XLSX.utils.sheet_to_html(workbook.Sheets[sheetName], { id: 'excelPreviewTable' });
+                        const table = canvas.querySelector('table');
+                        if (table) table.className = 'excel-table';
+                        tabs.querySelectorAll('button').forEach((button, index) => button.classList.toggle('active', index === activeIndex));
+                    };
+
+                    workbook.SheetNames.forEach((sheetName, index) => {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.innerHTML = `<i class="fas fa-table-cells"></i><span>${sheetName.replaceAll('_', ' ')}</span>`;
+                        button.addEventListener('click', () => renderSheet(sheetName, index));
+                        tabs.appendChild(button);
+                    });
+                    renderSheet(workbook.SheetNames[0], 0);
                 })
                 .catch(err => {
                     console.error(err);
@@ -1098,12 +1149,15 @@
         fetch('/api/graficas-data')
             .then(response => response.json())
             .then(data => {
+                const periodBadge = document.getElementById('chartsPeriodBadge');
+                if (periodBadge && data.meta?.effective_label) {
+                    periodBadge.textContent = data.meta.effective_label;
+                    periodBadge.title = data.meta.used_fallback ? 'No hubo ventas este mes; se muestran los últimos 30 días.' : '';
+                }
                 if (data.financiero && data.financiero.semanas) {
                     renderFinancieroChart(data.financiero.semanas);
                 }
-                if (data.productos && data.productos.length > 0) {
-                    renderProductosChart(data.productos);
-                }
+                renderProductosChart(data.productos || []);
             })
             .catch(error => console.error("Error loading charts:", error));
     }
@@ -1111,8 +1165,8 @@
     function renderFinancieroChart(semanas) {
         const ctx = document.getElementById('gastosGananciasChart').getContext('2d');
         const labels = semanas.map(s => s.periodo);
-        const ventas = semanas.map(s => s.ventas_brutas);
-        const costos = semanas.map(s => s.costo_insumos + s.gasto_operativo);
+        const ventas = semanas.map(s => Number(s.ventas_brutas || 0));
+        const tickets = semanas.map(s => Number(s.tickets || 0));
 
         new Chart(ctx, {
             type: 'bar',
@@ -1120,16 +1174,20 @@
                 labels: labels,
                 datasets: [
                     {
-                        label: 'Ingresos',
+                        label: 'Ventas cobradas',
                         data: ventas,
-                        backgroundColor: '#10B981',
-                        borderRadius: 4
+                        yAxisID: 'y',
+                        backgroundColor: '#8b6548',
+                        borderRadius: 7,
+                        borderSkipped: false
                     },
                     {
-                        label: 'Gastos Totales',
-                        data: costos,
-                        backgroundColor: '#EF4444',
-                        borderRadius: 4
+                        label: 'Tickets emitidos',
+                        data: tickets,
+                        yAxisID: 'y1',
+                        backgroundColor: '#3f7665',
+                        borderRadius: 7,
+                        borderSkipped: false
                     }
                 ]
             },
@@ -1137,10 +1195,13 @@
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: { position: 'bottom' }
+                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 18 } },
+                    tooltip: { callbacks: { label: item => item.dataset.yAxisID === 'y1' ? `${item.dataset.label}: ${Number(item.raw).toLocaleString('es-MX')}` : `${item.dataset.label}: $${Number(item.raw).toLocaleString('es-MX', {minimumFractionDigits: 2})}` } }
                 },
                 scales: {
-                    y: { beginAtZero: true }
+                    x: { grid: { display: false }, border: { display: false } },
+                    y: { beginAtZero: true, position: 'left', border: { display: false }, grid: { color: 'rgba(53,39,40,.06)' }, ticks: { callback: value => '$' + Number(value).toLocaleString('es-MX') } },
+                    y1: { beginAtZero: true, position: 'right', border: { display: false }, grid: { drawOnChartArea: false }, ticks: { precision: 0 } }
                 }
             }
         });
@@ -1149,8 +1210,9 @@
     function renderProductosChart(productos) {
         const ctx = document.getElementById('productosChart').getContext('2d');
         const topProductos = productos.slice(0, 5);
-        const labels = topProductos.map(p => p.name);
-        const cantidades = topProductos.map(p => p.units_sold);
+        const hasProducts = topProductos.length > 0;
+        const labels = hasProducts ? topProductos.map(p => p.name) : ['Sin ventas en el periodo'];
+        const cantidades = hasProducts ? topProductos.map(p => Number(p.units_sold || 0)) : [1];
 
         new Chart(ctx, {
             type: 'doughnut',
@@ -1159,20 +1221,24 @@
                 datasets: [{
                     data: cantidades,
                     backgroundColor: [
-                        '#4F46E5',
-                        '#10B981',
-                        '#F59E0B',
-                        '#EF4444',
-                        '#8B5CF6'
+                        '#8b6548',
+                        '#3f7665',
+                        '#c58a32',
+                        '#b18475',
+                        '#abc2ba'
                     ],
-                    borderWidth: 0
+                    borderColor: '#fff',
+                    borderWidth: 4,
+                    hoverOffset: 5
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                cutout: '67%',
                 plugins: {
-                    legend: { position: 'right' }
+                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 12, font: { size: 10 } } },
+                    tooltip: { enabled: hasProducts }
                 }
             }
         });
@@ -1240,29 +1306,5 @@
         </div>
     </div>
 </div>
-
-<style>
-    table.excel-table {
-        border-collapse: collapse;
-        width: 100%;
-        background: white;
-    }
-    table.excel-table th, table.excel-table td {
-        border: 1px solid #e5e7eb;
-        padding: 8px 12px;
-        text-align: left;
-        font-size: 13px;
-        color: #374151;
-    }
-    table.excel-table td {
-        white-space: nowrap;
-    }
-    /* We assume the first row in generated html is the header row */
-    table.excel-table tr:first-child td {
-        background-color: #f3f4f6;
-        font-weight: 600;
-        color: #111827;
-    }
-</style>
 
 {% endblock %}

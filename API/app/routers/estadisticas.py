@@ -1,7 +1,8 @@
 import datetime
 from decimal import Decimal
 from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.background import BackgroundTask
 from sqlalchemy import extract, func, case, desc
 from sqlalchemy.orm import Session
 from app.data.database import get_db
@@ -12,6 +13,15 @@ from app.models.categoria import Categoria
 from app.models.colaborador import Colaborador
 from app.models.detalle_pedido import DetallePedido
 from app.data.schemas.dashboard import DashboardMetrics
+from app.reporting import (
+    bar_chart,
+    kpi_cards,
+    page_footer,
+    period_label,
+    pie_chart,
+    report_header,
+    styled_table,
+)
 
 router = APIRouter(prefix="/api/estadisticas", tags=["Inteligencia de Negocio y Reportes"])
 
@@ -44,7 +54,7 @@ def get_dashboard_kpis(db: Session = Depends(get_db)):
         "total_users": total_users
     }
 
-# --- ENDPOINT PARA REPORTE FINANCIERO (LIBRO AUXILIAR) ---
+# --- ENDPOINT DE VENTAS Y ACTIVIDAD (SOLO DATOS REGISTRADOS) ---
 @router.get("/reporte-financiero")
 def get_reporte_financiero(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
     start_date, end_date = get_date_range(periodo)
@@ -52,81 +62,62 @@ def get_reporte_financiero(periodo: str = "ESTEMES", db: Session = Depends(get_d
         HistorialVenta.date >= start_date,
         HistorialVenta.date <= end_date
     ).all()
-    total_sales = sum(Decimal(str(ticket.total_paid)) for ticket in sales)
-    
+    total_sales = sum(Decimal(str(ticket.total_paid or 0)) for ticket in sales)
+    total_tickets = len(sales)
+    average_ticket = total_sales / total_tickets if total_tickets else Decimal("0.00")
+
+    # Los bloques se construyen con fechas reales. Para el reporte anual se
+    # agrupa por mes; para los demás periodos se usan intervalos consecutivos
+    # de siete días, incluso cuando el rango cruza de un mes a otro.
+    buckets = []
+    if periodo == "ANUAL":
+        month_names = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+        for month in range(1, end_date.month + 1):
+            bucket_sales = [ticket for ticket in sales if ticket.date.month == month]
+            buckets.append((month_names[month - 1], bucket_sales))
+    else:
+        cursor = start_date
+        while cursor <= end_date:
+            bucket_end = min(cursor + datetime.timedelta(days=6), end_date)
+            label = f"{cursor.strftime('%d/%m')}–{bucket_end.strftime('%d/%m')}"
+            bucket_sales = [ticket for ticket in sales if cursor <= ticket.date <= bucket_end]
+            buckets.append((label, bucket_sales))
+            cursor = bucket_end + datetime.timedelta(days=1)
+
     semanas = []
-    # Calcular semanas reales desde la base de datos basándose en el día del mes
-    week1_sales = sum(Decimal(str(t.total_paid)) for t in sales if 1 <= t.date.day <= 7)
-    week2_sales = sum(Decimal(str(t.total_paid)) for t in sales if 8 <= t.date.day <= 14)
-    week3_sales = sum(Decimal(str(t.total_paid)) for t in sales if 15 <= t.date.day <= 21)
-    week4_sales = sum(Decimal(str(t.total_paid)) for t in sales if 22 <= t.date.day <= 31)
-    
-    ventas_semanales = [
-        ("Semana 1", week1_sales, "Inicio de Mes"),
-        ("Semana 2", week2_sales, "Estable"),
-        ("Semana 3", week3_sales, "Estable"),
-        ("Semana 4", week4_sales, "Alta Demanda")
-    ]
-    for label, ventas, estado in ventas_semanales:
-        costo = ventas * Decimal("0.40")
-        gasto = Decimal("800.00")
-        utilidad = ventas - costo - gasto
-        pct = float(utilidad / ventas * 100) if ventas > 0 else 0.0
+    for label, bucket_sales in buckets:
+        amount = sum(Decimal(str(ticket.total_paid or 0)) for ticket in bucket_sales)
+        ticket_count = len(bucket_sales)
         semanas.append({
             "periodo": label,
-            "ventas_brutas": ventas,
-            "costo_insumos": costo,
-            "gasto_operativo": gasto,
-            "utilidad_neta": utilidad,
-            "porcentaje_neto": round(pct, 1),
-            "estado": estado
+            "ventas_brutas": amount,
+            "tickets": ticket_count,
+            "ticket_promedio": amount / ticket_count if ticket_count else Decimal("0.00"),
         })
-            
-    costo_insumos = total_sales * Decimal("0.40")
-    gasto_operativo = Decimal("3200.00")
-    utilidad_neta = total_sales - costo_insumos - gasto_operativo
-    pct_neto = float(utilidad_neta / total_sales * 100) if total_sales > 0 else 0.0
-    
-    # Histórico de meses anteriores (Abril y Marzo)
-    abril_sales = sum(Decimal(str(t.total_paid)) for t in sales if t.date.month == 4 and t.date.year == 2026)
-    abril_costo = abril_sales * Decimal("0.40")
-    abril_gasto = Decimal("3200.00")
-    abril_utilidad = abril_sales - abril_costo - abril_gasto
-    abril_pct = float(abril_utilidad / abril_sales * 100) if abril_sales > 0 else 0.0
-    
-    marzo_sales = sum(Decimal(str(t.total_paid)) for t in sales if t.date.month == 3 and t.date.year == 2026)
-    marzo_costo = marzo_sales * Decimal("0.40")
-    marzo_gasto = Decimal("3200.00")
-    marzo_utilidad = marzo_sales - marzo_costo - marzo_gasto
-    marzo_pct = float(marzo_utilidad / marzo_sales * 100) if marzo_sales > 0 else 0.0
-    
-    historico = [
-        {
-            "mes": "Abril 2026",
-            "ventas_brutas": abril_sales,
-            "costo_insumos": abril_costo,
-            "gasto_operativo": abril_gasto,
-            "utilidad_neta": abril_utilidad,
-            "porcentaje_neto": round(abril_pct, 1),
-            "estado": "Cerrado"
-        },
-        {
-            "mes": "Marzo 2026",
-            "ventas_brutas": marzo_sales,
-            "costo_insumos": marzo_costo,
-            "gasto_operativo": marzo_gasto,
-            "utilidad_neta": marzo_utilidad,
-            "porcentaje_neto": round(marzo_pct, 1),
-            "estado": "Cerrado"
-        }
-    ]
-    
+
+    history_rows = db.query(
+        extract("year", HistorialVenta.date).label("year"),
+        extract("month", HistorialVenta.date).label("month"),
+        func.sum(HistorialVenta.total_paid).label("sales"),
+        func.count(HistorialVenta.ticket_id).label("tickets"),
+    ).group_by("year", "month").order_by(desc("year"), desc("month")).limit(6).all()
+    month_names = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+    historico = []
+    for row in history_rows:
+        month_sales = Decimal(str(row.sales or 0))
+        month_tickets = int(row.tickets or 0)
+        historico.append({
+            "mes": f"{month_names[int(row.month) - 1]} {int(row.year)}",
+            "ventas_brutas": month_sales,
+            "tickets": month_tickets,
+            "ticket_promedio": month_sales / month_tickets if month_tickets else Decimal("0.00"),
+        })
+
     return {
         "ventas_brutas": total_sales,
-        "costo_insumos": costo_insumos,
-        "gasto_operativo": gasto_operativo,
-        "utilidad_neta": utilidad_neta,
-        "porcentaje_neto": round(pct_neto, 1),
+        "tickets_emitidos": total_tickets,
+        "ticket_promedio": average_ticket,
+        "cost_data_available": False,
         "semanas": semanas,
         "historico": historico
     }
@@ -360,10 +351,15 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.chart import BarChart, PieChart, Reference
+    from openpyxl.chart.label import DataLabelList
+    from openpyxl.chart.marker import DataPoint
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Reporte_Pedidos"
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = "A4"
     
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
@@ -401,7 +397,7 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
     
     data = []
     for p in pedidos:
-        mesa_txt = p.table_name if p.table_name else "Mostrador"
+        mesa_txt = p.venta.table_name if p.venta and p.venta.table_name else (f"Mesa {p.mesa.number}" if p.mesa else "Mostrador")
         data.append([p.id, mesa_txt, p.status, len(p.detalles)])
 
 
@@ -410,6 +406,20 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
             cell = ws.cell(row=row_num, column=col_num, value=cell_value)
             cell.alignment = center_align
             cell.border = border
+
+    if data:
+        chart = BarChart()
+        chart.type = "col"
+        chart.style = 10
+        chart.title = "Artículos por pedido"
+        chart.y_axis.title = "Artículos"
+        chart.x_axis.title = "Pedido"
+        chart.height = 8
+        chart.width = 14
+        chart.add_data(Reference(ws, min_col=4, min_row=3, max_row=3 + len(data)), titles_from_data=True)
+        chart.set_categories(Reference(ws, min_col=1, min_row=4, max_row=3 + len(data)))
+        chart.legend = None
+        ws.add_chart(chart, "F3")
             
     from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
@@ -442,33 +452,30 @@ def exportar_pedidos_pdf(start_date: Optional[str] = Query(None), end_date: Opti
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Pedidos", author="Coffee-Code")
     elementos = []
     
-    from reportlab.platypus import Image
-    logo_path = r"/code/app/assets/logo.png"
-    logo = Image(logo_path, width=60, height=60) if __import__('os').path.exists(logo_path) else ""
-    title_style = ParagraphStyle(name="TitleStyle", fontSize=18, textColor=colors.HexColor("#90694a"), alignment=1, fontName="Helvetica-Bold")
-    title_p = Paragraph(r"Reporte de Pedidos", title_style)
-    header_table = Table([[logo, title_p, ""]], colWidths=[80, 400, 80])
-    header_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE')]))
-    elementos.append(header_table)
-    elementos.append(Spacer(1, 15))
+    elementos.extend(report_header("Reporte de pedidos", period_label(start_date, end_date)))
+    elementos.append(kpi_cards([
+        ("Pedidos", len(pedidos)),
+        ("Artículos", sum(len(p.detalles) for p in pedidos)),
+        ("Promedio / pedido", f"{(sum(len(p.detalles) for p in pedidos) / len(pedidos)) if pedidos else 0:.1f}"),
+    ], width=500))
+    elementos.append(Spacer(1, 14))
+    elementos.append(bar_chart(
+        "Volumen de artículos por pedido",
+        [f"#{p.id}" for p in pedidos[:12]],
+        [("Artículos", [len(p.detalles) for p in pedidos[:12]])],
+        width=500,
+        height=190,
+    ))
+    elementos.append(Spacer(1, 12))
     
     data = [["ID Pedido", "Mesa", "Estado", "Artículos"]]
     for p in pedidos:
-        mesa_txt = p.table_name if p.table_name else "Mostrador"
+        mesa_txt = p.venta.table_name if p.venta and p.venta.table_name else (f"Mesa {p.mesa.number}" if p.mesa else "Mostrador")
         data.append([str(p.id), mesa_txt, str(p.status), str(len(p.detalles))])
         
-    t = Table(data, colWidths=[80, 150, 150, 100])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 12),
-        ('BACKGROUND', (0,1), (-1,-1), colors.HexColor("#fcf7fb")),
-        ('GRID', (0,0), (-1,-1), 1, colors.HexColor("#d3b895"))
-    ]))
+    t = styled_table(data, col_widths=[80, 150, 150, 100])
     elementos.append(t)
-    doc.build(elementos)
+    doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_pedidos.pdf\""})
 
 @router.get("/productos/excel")
@@ -480,10 +487,17 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.chart import BarChart, PieChart, Reference
+    from openpyxl.chart.label import DataLabelList
+    from openpyxl.chart.series import DataPoint
+    from openpyxl.chart.shapes import GraphicalProperties
+    from openpyxl.utils import get_column_letter
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Reporte_Productos"
+    ws.title = "Datos_Productos"
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = "A4"
     
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
@@ -504,12 +518,12 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
         ws.add_image(img, 'A1')
     
     ws.row_dimensions[1].height = 65
-    ws.merge_cells('C1:D1')
+    ws.merge_cells('C1:F1')
     ws['C1'] = "Reporte de Productos"
     ws['C1'].font = Font(size=18, bold=True, color="90694a")
     ws['C1'].alignment = Alignment(horizontal="center", vertical="center")
 
-    headers = ['ID Producto', 'Nombre', 'Categoría', 'Precio']
+    headers = ['ID Producto', 'Nombre', 'Categoría', 'Precio', 'Stock', 'Valor inventario']
     
     for col_num, header in enumerate(headers, 1):
         cell = ws.cell(row=3, column=col_num, value=header)
@@ -522,7 +536,7 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
     data = []
     for p in productos:
         cat_name = p.categoria.name if p.categoria else "General"
-        data.append([p.id, p.name, cat_name, float(p.price)])
+        data.append([p.id, p.name, cat_name, float(p.price), int(p.stock or 0), float(p.price) * int(p.stock or 0)])
 
 
     for row_num, row_data in enumerate(data, 4):
@@ -530,8 +544,82 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
             cell = ws.cell(row=row_num, column=col_num, value=cell_value)
             cell.alignment = center_align
             cell.border = border
+            if col_num in (4, 6):
+                cell.number_format = '$#,##0.00'
+
+    dashboard = wb.create_sheet("Dashboard", 0)
+    dashboard.sheet_view.showGridLines = False
+    dashboard.sheet_properties.tabColor = "90694A"
+    dashboard.merge_cells("B1:N1")
+    dashboard["B1"] = "Dashboard de Inventario · Coffee-Code"
+    dashboard["B1"].font = Font(size=20, bold=True, color="352728")
+    dashboard.merge_cells("B2:N2")
+    dashboard["B2"] = f"Categoría: {categoria if categoria and categoria != 'ALL' else 'Todas'} · Gráficas editables"
+    dashboard["B2"].font = Font(size=9, color="756A6B")
+    dashboard.row_dimensions[1].height = 38
+    if os.path.exists(logo_path):
+        dashboard_logo = ExcelImage(logo_path)
+        dashboard_logo.width = 64
+        dashboard_logo.height = 64
+        dashboard.add_image(dashboard_logo, "A1")
+
+    total_value = sum(row[5] for row in data)
+    total_stock = sum(row[4] for row in data)
+    low_stock = sum(1 for row in data if row[4] <= 5)
+    summary = [("PRODUCTOS", len(data), "0"), ("UNIDADES", total_stock, "0"), ("VALOR INVENTARIO", total_value, '$#,##0.00'), ("STOCK BAJO", low_stock, "0")]
+    for index, (label, value, number_format) in enumerate(summary):
+        column = 1 + index * 3
+        dashboard.cell(row=4, column=column, value=label)
+        dashboard.cell(row=4, column=column + 1, value=value)
+        dashboard.cell(row=4, column=column).font = Font(size=8, bold=True, color="756A6B")
+        dashboard.cell(row=4, column=column + 1).font = Font(size=15, bold=True, color="352728")
+        dashboard.cell(row=4, column=column).fill = dashboard.cell(row=4, column=column + 1).fill = PatternFill("solid", fgColor="F5EDE6")
+        dashboard.cell(row=4, column=column + 1).number_format = number_format
+
+    category_values = {}
+    for row in data:
+        category_values[row[2]] = category_values.get(row[2], 0) + row[5]
+    dashboard["A8"], dashboard["B8"] = "Categoría", "Valor de inventario (MXN)"
+    for row_number, (category_name, value) in enumerate(category_values.items(), 9):
+        dashboard.cell(row=row_number, column=1, value=category_name)
+        dashboard.cell(row=row_number, column=2, value=value).number_format = '$#,##0.00'
+    for cell in (dashboard["A8"], dashboard["B8"]):
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="352728")
+
+    if data:
+        stock_chart = BarChart()
+        stock_chart.type = "bar"
+        stock_chart.style = 10
+        stock_chart.title = "Stock disponible por producto"
+        stock_chart.x_axis.title = "Unidades disponibles"
+        stock_chart.y_axis.title = "Producto"
+        stock_chart.height = 9
+        stock_chart.width = 16
+        stock_chart.add_data(Reference(ws, min_col=5, min_row=3, max_row=3 + len(data)), titles_from_data=True)
+        stock_chart.set_categories(Reference(ws, min_col=2, min_row=4, max_row=3 + len(data)))
+        stock_chart.legend.position = "b"
+        stock_chart.dLbls = DataLabelList()
+        stock_chart.dLbls.showVal = True
+        stock_chart.series[0].graphicalProperties.solidFill = "3F7665"
+        dashboard.add_chart(stock_chart, "D7")
+    if category_values:
+        value_chart = PieChart()
+        value_chart.style = 10
+        value_chart.title = "Participación del valor por categoría"
+        value_chart.height = 9
+        value_chart.width = 13
+        value_chart.add_data(Reference(dashboard, min_col=2, min_row=8, max_row=8 + len(category_values)), titles_from_data=True)
+        value_chart.set_categories(Reference(dashboard, min_col=1, min_row=9, max_row=8 + len(category_values)))
+        value_chart.legend.position = "r"
+        value_chart.dLbls = DataLabelList()
+        value_chart.dLbls.showPercent = True
+        palette = ["90694A", "3F7665", "C58A32", "B18475", "ABC2BA"]
+        value_chart.series[0].data_points = [DataPoint(idx=index, spPr=GraphicalProperties(solidFill=color)) for index, color in enumerate(palette[:len(category_values)])]
+        dashboard.add_chart(value_chart, "T7")
+    for column in range(1, 34):
+        dashboard.column_dimensions[get_column_letter(column)].width = 12
             
-    from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
         max_length = 0
         column = get_column_letter(idx)
@@ -560,45 +648,62 @@ def exportar_productos_pdf(categoria: Optional[str] = Query(None), db: Session =
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Reporte Coffee-Code", author="Coffee-Code")
     elementos = []
     
-    from reportlab.platypus import Image
-    logo_path = r"/code/app/assets/logo.png"
-    logo = Image(logo_path, width=60, height=60) if __import__('os').path.exists(logo_path) else ""
-    title_style = ParagraphStyle(name="TitleStyle", fontSize=18, textColor=colors.HexColor("#90694a"), alignment=1, fontName="Helvetica-Bold")
-    title_p = Paragraph(r"Catálogo de Productos", title_style)
-    header_table = Table([[logo, title_p, ""]], colWidths=[80, 400, 80])
-    header_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE')]))
-    elementos.append(header_table)
-    elementos.append(Spacer(1, 15))
-    
-    data = [["ID", "Producto", "Categoría", "Precio"]]
+    total_value = sum(float(p.price) * int(p.stock or 0) for p in productos)
+    low_stock = sum(1 for p in productos if int(p.stock or 0) <= 5)
+    elementos.extend(report_header("Catálogo e inventario", f"Categoría: {categoria if categoria and categoria != 'ALL' else 'Todas'}"))
+    elementos.append(kpi_cards([
+        ("Productos", len(productos)),
+        ("Valor inventario", f"${total_value:,.2f}"),
+        ("Stock bajo", low_stock),
+    ], width=500))
+    elementos.append(Spacer(1, 14))
+    top_stock = sorted(productos, key=lambda item: int(item.stock or 0), reverse=True)[:10]
+    elementos.append(bar_chart(
+        "Disponibilidad por producto",
+        [p.name for p in top_stock],
+        [("Stock", [int(p.stock or 0) for p in top_stock])],
+        width=500,
+        height=190,
+    ))
+    elementos.append(Spacer(1, 12))
+
+    data = [["ID", "Producto", "Categoría", "Precio", "Stock", "Valor"]]
     for p in productos:
         cat_name = p.categoria.name if p.categoria else "General"
-        data.append([str(p.id), p.name, cat_name, f"${p.price:.2f}"])
+        data.append([str(p.id), p.name, cat_name, f"${p.price:.2f}", str(int(p.stock or 0)), f"${float(p.price) * int(p.stock or 0):,.2f}"])
         
-    t = Table(data, colWidths=[50, 200, 150, 100])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 12),
-        ('BACKGROUND', (0,1), (-1,-1), colors.HexColor("#fcf7fb")),
-        ('GRID', (0,0), (-1,-1), 1, colors.HexColor("#d3b895"))
-    ]))
+    t = styled_table(data, col_widths=[34, 145, 105, 65, 52, 82], font_size=7)
     elementos.append(t)
-    doc.build(elementos)
+    doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_catalogo.pdf\""})
 
+def validate_kpi_report_range(start_date: str, end_date: str) -> None:
+    try:
+        start = datetime.date.fromisoformat(start_date)
+        end = datetime.date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Las fechas deben usar el formato AAAA-MM-DD")
+    if start > end:
+        raise HTTPException(status_code=400, detail="La fecha inicial no puede ser posterior a la fecha final")
+
+
 @router.get("/kpis/excel")
-def exportar_kpis_excel(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_kpis_excel(
+    start_date: str = Query(..., description="Fecha inicial en formato AAAA-MM-DD"),
+    end_date: str = Query(..., description="Fecha final en formato AAAA-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    validate_kpi_report_range(start_date, end_date)
     kpis = get_kpis(start_date, end_date, db)
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.chart import BarChart, Reference
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Reporte_KPIs"
+    ws.sheet_view.showGridLines = False
     
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
@@ -647,6 +752,20 @@ def exportar_kpis_excel(start_date: Optional[str] = Query(None), end_date: Optio
             cell = ws.cell(row=row_num, column=col_num, value=cell_value)
             cell.alignment = center_align
             cell.border = border
+            if col_num == 2 and row_num != 5:
+                cell.number_format = '$#,##0.00'
+
+    chart = BarChart()
+    chart.type = "col"
+    chart.style = 10
+    chart.title = "Comparativa de indicadores"
+    chart.y_axis.title = "Valor"
+    chart.height = 8
+    chart.width = 15
+    chart.add_data(Reference(ws, min_col=2, min_row=3, max_row=7), titles_from_data=True)
+    chart.set_categories(Reference(ws, min_col=1, min_row=4, max_row=7))
+    chart.legend = None
+    ws.add_chart(chart, "D3")
             
     from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
@@ -666,21 +785,33 @@ def exportar_kpis_excel(start_date: Optional[str] = Query(None), end_date: Optio
     return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename=\"reporte_kpis.xlsx\""})
 
 @router.get("/kpis/pdf")
-def exportar_kpis_pdf(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_kpis_pdf(
+    start_date: str = Query(..., description="Fecha inicial en formato AAAA-MM-DD"),
+    end_date: str = Query(..., description="Fecha final en formato AAAA-MM-DD"),
+    db: Session = Depends(get_db),
+):
     from reportlab.lib.styles import ParagraphStyle
+    validate_kpi_report_range(start_date, end_date)
     kpis = get_kpis(start_date, end_date, db)
     file_path = os.path.join(tempfile.gettempdir(), "reporte_kpis.pdf")
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Reporte Coffee-Code", author="Coffee-Code")
     elementos = []
-    from reportlab.platypus import Image
-    logo_path = r"/code/app/assets/logo.png"
-    logo = Image(logo_path, width=60, height=60) if __import__('os').path.exists(logo_path) else ""
-    title_style = ParagraphStyle(name="TitleStyle", fontSize=18, textColor=colors.HexColor("#90694a"), alignment=1, fontName="Helvetica-Bold")
-    title_p = Paragraph(r"Reporte de KPIs", title_style)
-    header_table = Table([[logo, title_p, ""]], colWidths=[80, 400, 80])
-    header_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE')]))
-    elementos.append(header_table)
-    elementos.append(Spacer(1, 15))
+    elementos.extend(report_header("Indicadores ejecutivos", period_label(start_date, end_date)))
+    elementos.append(kpi_cards([
+        ("Ventas", f"${float(kpis['ventas_del_dia']):,.2f}"),
+        ("Tickets", kpis['tickets_emitidos']),
+        ("Ticket promedio", f"${float(kpis['ticket_promedio']):,.2f}"),
+        ("Inventario", f"${float(kpis['valor_inventario']):,.2f}"),
+    ], width=500))
+    elementos.append(Spacer(1, 16))
+    elementos.append(bar_chart(
+        "Indicadores monetarios",
+        ["Ventas", "Ticket promedio", "Inventario"],
+        [("MXN", [kpis['ventas_del_dia'], kpis['ticket_promedio'], kpis['valor_inventario']])],
+        width=500,
+        height=205,
+    ))
+    elementos.append(Spacer(1, 13))
     
     data = [
         ["Métrica", "Valor"],
@@ -690,121 +821,186 @@ def exportar_kpis_pdf(start_date: Optional[str] = Query(None), end_date: Optiona
         ["Valor de Inventario", f"${kpis['valor_inventario']:.2f}"]
     ]
     
-    t = Table(data, colWidths=[200, 200])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 12),
-        ('BACKGROUND', (0,1), (-1,-1), colors.HexColor("#fcf7fb")),
-        ('GRID', (0,0), (-1,-1), 1, colors.HexColor("#d3b895"))
-    ]))
+    t = styled_table(data, col_widths=[250, 250])
     elementos.append(t)
-    doc.build(elementos)
+    doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_kpis.pdf\""})
 
 
 
 @router.get("/pedidos/{pedido_id}/ticket/pdf")
 def exportar_ticket_pdf(pedido_id: int, db: Session = Depends(get_db)):
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.pagesizes import letter
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
     from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from xml.sax.saxutils import escape
     
     pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
-    if not pedido: return {"error": "Pedido no encontrado"}
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
     
     venta = db.query(HistorialVenta).filter(HistorialVenta.order_id == pedido_id).first()
     detalles = db.query(DetallePedido).filter(DetallePedido.order_id == pedido_id).all()
     productos = {p.id: p for p in db.query(Producto).all()}
     
-    import tempfile, os
-    from reportlab.lib.units import mm
-    file_path = os.path.join(tempfile.gettempdir(), f"ticket_{pedido_id}.pdf")
-    
-    # 80mm width for thermal printer
-    doc = SimpleDocTemplate(file_path, pagesize=(80*mm, 200*mm), rightMargin=3*mm, leftMargin=3*mm, topMargin=3*mm, bottomMargin=3*mm, title=f"Ticket Pedido #{pedido_id}", author="Coffee-Code")
+    temp_file = tempfile.NamedTemporaryFile(prefix=f"ticket_{pedido_id}_", suffix=".pdf", delete=False)
+    file_path = temp_file.name
+    temp_file.close()
+
+    # Formato térmico de 80 mm con alto dinámico para evitar recortes.
+    page_height = max(190, 150 + (len(detalles) * 12)) * mm
+    doc = SimpleDocTemplate(
+        file_path,
+        pagesize=(80 * mm, page_height),
+        rightMargin=3 * mm,
+        leftMargin=3 * mm,
+        topMargin=4 * mm,
+        bottomMargin=4 * mm,
+        title=f"Ticket Coffee-Code #{pedido_id}",
+        author="Coffee-Code",
+    )
     elementos = []
-    
+
     styles = getSampleStyleSheet()
-    center_style = ParagraphStyle(name="Center", alignment=1)
-    title_style = ParagraphStyle(name="Title", alignment=1, fontSize=16, textColor=colors.HexColor("#90694a"), fontName="Helvetica-Bold", spaceAfter=5)
-    
-    # Logo
-    logo_path = r"/code/app/assets/logo.png"
+    center_style = ParagraphStyle("TicketCenter", parent=styles["Normal"], alignment=TA_CENTER, fontSize=7.5, leading=10, textColor=colors.HexColor("#756A6B"))
+    brand_style = ParagraphStyle("TicketBrand", parent=center_style, fontSize=15, leading=18, textColor=colors.HexColor("#352728"), fontName="Helvetica-Bold")
+    eyebrow_style = ParagraphStyle("TicketEyebrow", parent=center_style, fontSize=6, leading=8, textColor=colors.HexColor("#90694A"), fontName="Helvetica-Bold", spaceAfter=2)
+    info_label = ParagraphStyle("TicketLabel", parent=styles["Normal"], fontSize=6.5, leading=9, textColor=colors.HexColor("#8B7F7A"), fontName="Helvetica-Bold")
+    info_value = ParagraphStyle("TicketValue", parent=styles["Normal"], fontSize=7, leading=9, textColor=colors.HexColor("#352728"), alignment=TA_RIGHT)
+    item_style = ParagraphStyle("TicketItem", parent=styles["Normal"], fontSize=6.6, leading=8, textColor=colors.HexColor("#352728"))
+
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.png")
     if os.path.exists(logo_path):
-        img = Image(logo_path, width=80, height=80)
-        img.hAlign = 'CENTER'
+        img = Image(logo_path, width=44, height=44)
+        img.hAlign = "CENTER"
         elementos.append(img)
-        elementos.append(Spacer(1, 10))
-        
-    fecha_str = f"{venta.date} {str(venta.hour)[:11]}" if venta else "N/A"
+        elementos.append(Spacer(1, 4))
+
+    folio = venta.ticket_id if venta else pedido.id
+    fecha_str = f"{venta.date.strftime('%d/%m/%Y')} · {str(venta.hour)[:8]}" if venta else "Sin fecha registrada"
     estado_str = pedido.status.upper() if pedido.status else "COMPLETADO"
-    mesa_str = venta.table_name if venta else (pedido.table_name or "Mostrador")
+    mesa_str = venta.table_name if venta else (f"Mesa {pedido.mesa.number}" if pedido.mesa else "Mostrador")
     mesero_str = pedido.waiter.name if pedido.waiter else "Caja"
-    
-    # Header text
-    elementos.append(Paragraph("Coffee-Code", title_style))
-    elementos.append(Paragraph("Ticket de Venta", center_style))
-    elementos.append(Paragraph(f"<font size=10>ID: {pedido_id} | {fecha_str}</font>", center_style))
-    elementos.append(Spacer(1, 15))
-    
-    # Client Info
-    info_style = ParagraphStyle(name="Info", fontSize=11, leading=14)
-    elementos.append(Paragraph(f"<b>Cliente:</b> Público en General", info_style))
-    elementos.append(Paragraph(f"<b>Mesa:</b> {mesa_str}", info_style))
-    elementos.append(Paragraph(f"<b>Mesero:</b> {mesero_str}", info_style))
-    elementos.append(Paragraph(f"<b>Estado:</b> {estado_str}", info_style))
-    elementos.append(Spacer(1, 15))
-    
-    # Table headers
-    tabla_data = [["Cant", "Art", "Total"]]
-    total = 0
-    
+    payment_method = venta.payment_method if venta and venta.payment_method else "N/A"
+    cashier = venta.cashier_email if venta and venta.cashier_email else "Coffee-Code"
+
+    elementos.append(Paragraph("COFFEE-CODE", eyebrow_style))
+    elementos.append(Paragraph("Ticket de venta", brand_style))
+    elementos.append(Paragraph("Café, servicio y tecnología", center_style))
+    elementos.append(Spacer(1, 7))
+
+    folio_table = Table([[Paragraph("FOLIO", info_label), Paragraph(f"#{int(folio):05d}", info_value)]], colWidths=[60, 149])
+    folio_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F5EDE6")),
+        ("BOX", (0, 0), (-1, -1), .6, colors.HexColor("#E1D4C9")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elementos.append(folio_table)
+    elementos.append(Spacer(1, 7))
+
+    info_data = [
+        [Paragraph("FECHA", info_label), Paragraph(fecha_str, info_value)],
+        [Paragraph("SERVICIO", info_label), Paragraph(escape(str(mesa_str)), info_value)],
+        [Paragraph("ATENDIÓ", info_label), Paragraph(escape(str(mesero_str)), info_value)],
+        [Paragraph("CAJA", info_label), Paragraph(escape(str(cashier)), info_value)],
+        [Paragraph("PAGO", info_label), Paragraph(escape(str(payment_method)), info_value)],
+    ]
+    info_table = Table(info_data, colWidths=[60, 149])
+    info_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LINEBELOW", (0, -1), (-1, -1), .5, colors.HexColor("#D8CEC7")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    elementos.append(info_table)
+    elementos.append(Spacer(1, 8))
+
+    tabla_data = [["CANT.", "PRODUCTO", "P. UNIT.", "IMPORTE"]]
+    subtotal = 0.0
     for d in detalles:
         p = productos.get(d.product_id)
         if p:
             sub = float(p.price) * int(d.quantity)
-            total += sub
-            tabla_data.append([str(d.quantity), p.name, f"${sub:.2f}"])
-            
-    # Items Table
-    t = Table(tabla_data, colWidths=[25, 125, 50])
+            subtotal += sub
+            tabla_data.append([str(d.quantity), Paragraph(escape(p.name), item_style), f"${float(p.price):.2f}", f"${sub:.2f}"])
+
+    t = Table(tabla_data, colWidths=[28, 91, 43, 47], repeatRows=1)
     t.setStyle(TableStyle([
-        ('LINEBELOW', (0,0), (-1,0), 1, colors.HexColor("#dddddd")),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('ALIGN', (2,0), (2,-1), 'RIGHT'),
-        ('PADDING', (0,0), (-1,-1), 6)
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#352728")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 5.8),
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FAF7F4")]),
+        ("LINEBELOW", (0, 1), (-1, -1), .25, colors.HexColor("#E5DDD7")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     elementos.append(t)
-    elementos.append(Spacer(1, 10))
-    
-    # Totals
-    total_data = []
-    if venta and venta.tips:
-        total_data.append(["Propina:", f"${float(venta.tips):.2f}"])
-        total += float(venta.tips)
-    total_data.append(["TOTAL:", f"${total:.2f}"])
-    
-    total_table = Table(total_data, colWidths=[65, 65])
+    elementos.append(Spacer(1, 8))
+
+    tips = float(venta.tips or 0) if venta else 0.0
+    recorded_total = float(venta.total_paid) if venta and venta.total_paid is not None else subtotal + tips
+    total_data = [["Subtotal", f"${subtotal:,.2f}"]]
+    if tips:
+        total_data.append(["Propina", f"${tips:,.2f}"])
+    total_data.append(["TOTAL", f"${recorded_total:,.2f}"])
+    total_table = Table(total_data, colWidths=[76, 76])
     total_table.setStyle(TableStyle([
-        ('ALIGN', (0,0), (-1,-1), 'RIGHT'),
-        ('FONTNAME', (0,-1), (-1,-1), 'Helvetica-Bold'),
-        ('FONTSIZE', (0,-1), (-1,-1), 12),
-        ('LINEABOVE', (0,-1), (-1,-1), 1, colors.HexColor("#352728")),
-        ('TOPPADDING', (0,-1), (-1,-1), 8)
+        ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -2), 7),
+        ("FONTSIZE", (0, -1), (-1, -1), 10),
+        ("TEXTCOLOR", (0, 0), (-1, -2), colors.HexColor("#756A6B")),
+        ("TEXTCOLOR", (0, -1), (-1, -1), colors.HexColor("#352728")),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F5EDE6")),
+        ("LINEABOVE", (0, -1), (-1, -1), .8, colors.HexColor("#90694A")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
     ]))
-    
-    layout = Table([["", total_table]], colWidths=[70, 130])
+    layout = Table([["", total_table]], colWidths=[57, 152])
+    layout.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     elementos.append(layout)
-    
-    elementos.append(Spacer(1, 30))
-    elementos.append(Paragraph("<font size=10 color='#888888'>¡Gracias por su compra!</font>", center_style))
-    
+
+    elementos.append(Spacer(1, 13))
+    status_table = Table([[f"ESTADO · {estado_str}"]], colWidths=[209])
+    status_table.setStyle(TableStyle([
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 6.5),
+        ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#3F7665")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EAF4F0")),
+        ("BOX", (0, 0), (-1, -1), .5, colors.HexColor("#BFD7CE")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    elementos.append(status_table)
+    elementos.append(Spacer(1, 10))
+    elementos.append(Paragraph("<b>Gracias por elegir Coffee-Code</b><br/>Conserva este ticket para cualquier aclaración.", center_style))
+    elementos.append(Spacer(1, 5))
+    elementos.append(Paragraph(f"Documento CC-{int(folio):05d} · Pedido #{pedido.id}", ParagraphStyle("TicketCode", parent=center_style, fontSize=5.5, textColor=colors.HexColor("#AAA09B"))))
+
     doc.build(elementos)
-    return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename=\"ticket_{pedido_id}.pdf\""})
+    return FileResponse(
+        file_path,
+        media_type="application/pdf",
+        filename=f"ticket_{pedido_id}.pdf",
+        content_disposition_type="inline",
+        background=BackgroundTask(os.unlink, file_path),
+    )
 
 
 @router.get("/historial/excel")
@@ -816,10 +1012,13 @@ def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: 
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.chart import LineChart, PieChart, Reference
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Historial_Ventas"
+    ws.title = "Datos_Ventas"
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = "A4"
     
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
@@ -865,6 +1064,81 @@ def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: 
             cell.alignment = center_align
             cell.border = border
 
+    # Hoja ejecutiva con indicadores y gráficas nativas editables.
+    dashboard = wb.create_sheet("Dashboard", 0)
+    dashboard.sheet_view.showGridLines = False
+    dashboard.sheet_properties.tabColor = "90694A"
+    dashboard.merge_cells("B1:H1")
+    dashboard["B1"] = "Dashboard de Ventas · Coffee-Code"
+    dashboard["B1"].font = Font(size=20, bold=True, color="352728")
+    dashboard["B1"].alignment = Alignment(vertical="center")
+    dashboard.merge_cells("B2:H2")
+    dashboard["B2"] = period_label(start_date, end_date)
+    dashboard["B2"].font = Font(size=9, color="756A6B")
+    dashboard.row_dimensions[1].height = 36
+
+    from openpyxl.drawing.image import Image as ExcelImage
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.png")
+    if os.path.exists(logo_path):
+        logo = ExcelImage(logo_path)
+        logo.width = 62
+        logo.height = 62
+        dashboard.add_image(logo, "A1")
+
+    total_sales = sum(float(v.total_paid or 0) for v in ventas)
+    dashboard["A4"], dashboard["B4"] = "VENTAS TOTALES", total_sales
+    dashboard["D4"], dashboard["E4"] = "TICKETS", len(ventas)
+    dashboard["G4"], dashboard["H4"] = "TICKET PROMEDIO", total_sales / len(ventas) if ventas else 0
+    for label_cell, value_cell in (("A4", "B4"), ("D4", "E4"), ("G4", "H4")):
+        dashboard[label_cell].font = Font(size=8, bold=True, color="756A6B")
+        dashboard[value_cell].font = Font(size=15, bold=True, color="352728")
+        dashboard[label_cell].fill = dashboard[value_cell].fill = PatternFill("solid", fgColor="F5EDE6")
+        dashboard[label_cell].alignment = dashboard[value_cell].alignment = Alignment(vertical="center")
+    dashboard["B4"].number_format = dashboard["H4"].number_format = '$#,##0.00'
+    dashboard.row_dimensions[4].height = 32
+
+    daily_totals = {}
+    payment_totals = {}
+    for sale in ventas:
+        day = sale.date.strftime("%d/%m/%Y")
+        daily_totals[day] = daily_totals.get(day, 0) + float(sale.total_paid or 0)
+        method = sale.payment_method or "OTRO"
+        payment_totals[method] = payment_totals.get(method, 0) + 1
+
+    dashboard["A8"], dashboard["B8"] = "Fecha", "Ventas"
+    for row, (day, amount) in enumerate(daily_totals.items(), 9):
+        dashboard.cell(row=row, column=1, value=day)
+        dashboard.cell(row=row, column=2, value=amount).number_format = '$#,##0.00'
+    dashboard["D8"], dashboard["E8"] = "Método", "Tickets"
+    for row, (method, count) in enumerate(payment_totals.items(), 9):
+        dashboard.cell(row=row, column=4, value=method)
+        dashboard.cell(row=row, column=5, value=count)
+    for cell in (dashboard["A8"], dashboard["B8"], dashboard["D8"], dashboard["E8"]):
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="352728")
+
+    if daily_totals:
+        sales_chart = LineChart()
+        sales_chart.style = 13
+        sales_chart.title = "Evolución de ventas"
+        sales_chart.y_axis.title = "MXN"
+        sales_chart.height = 8
+        sales_chart.width = 15
+        sales_chart.add_data(Reference(dashboard, min_col=2, min_row=8, max_row=8 + len(daily_totals)), titles_from_data=True)
+        sales_chart.set_categories(Reference(dashboard, min_col=1, min_row=9, max_row=8 + len(daily_totals)))
+        dashboard.add_chart(sales_chart, "G7")
+    if payment_totals:
+        payment_chart = PieChart()
+        payment_chart.style = 10
+        payment_chart.title = "Métodos de pago"
+        payment_chart.height = 7
+        payment_chart.width = 10
+        payment_chart.add_data(Reference(dashboard, min_col=5, min_row=8, max_row=8 + len(payment_totals)), titles_from_data=True)
+        payment_chart.set_categories(Reference(dashboard, min_col=4, min_row=9, max_row=8 + len(payment_totals)))
+        dashboard.add_chart(payment_chart, "G23")
+    for column, width in {"A": 18, "B": 16, "C": 4, "D": 18, "E": 13, "F": 4, "G": 18, "H": 18}.items():
+        dashboard.column_dimensions[column].width = width
+
     from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
         max_length = 0
@@ -902,24 +1176,28 @@ def exportar_historial_pdf(start_date: Optional[str] = Query(None), end_date: Op
     elementos = []
     
     
-    from reportlab.platypus import Image
-    logo_path = r"/code/app/assets/logo.png"
-    logo = Image(logo_path, width=60, height=60) if __import__('os').path.exists(logo_path) else ""
-    title_style = ParagraphStyle(name="TitleStyle", fontSize=18, textColor=colors.HexColor("#90694a"), alignment=1, fontName="Helvetica-Bold")
-    title_p = Paragraph(r"Reporte de Historial de Ventas", title_style)
-    header_table = Table([[logo, title_p, ""]], colWidths=[80, 540, 80])
-    header_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE')]))
-    elementos.append(header_table)
-    elementos.append(Spacer(1, 15))
-
-    
-    periodo_str = "Periodo: Todos los registros"
-    if start_date and end_date: periodo_str = f"Periodo: {start_date} al {end_date}"
-    elif start_date: periodo_str = f"Periodo: Desde {start_date}"
-    elif end_date: periodo_str = f"Periodo: Hasta {end_date}"
-    
-    subtitle_style = ParagraphStyle(name="SubTitle", fontSize=12, textColor=colors.HexColor("#555555"), spaceAfter=20, alignment=1)
-    elementos.append(Paragraph(periodo_str, subtitle_style))
+    elementos.extend(report_header("Historial de ventas", period_label(start_date, end_date)))
+    total_sales = sum(float(v.total_paid or 0) for v in ventas)
+    elementos.append(kpi_cards([
+        ("Ventas totales", f"${total_sales:,.2f}"),
+        ("Tickets", len(ventas)),
+        ("Ticket promedio", f"${(total_sales / len(ventas)) if ventas else 0:,.2f}"),
+    ], width=700))
+    elementos.append(Spacer(1, 13))
+    daily_totals = {}
+    payment_totals = {}
+    for sale in ventas:
+        day = sale.date.strftime("%d/%m")
+        daily_totals[day] = daily_totals.get(day, 0) + float(sale.total_paid or 0)
+        method = sale.payment_method or "OTRO"
+        payment_totals[method] = payment_totals.get(method, 0) + 1
+    charts = Table([[
+        bar_chart("Ventas por día", list(daily_totals.keys()), [("Ventas", list(daily_totals.values()))], width=430, height=205),
+        pie_chart("Métodos de pago", list(payment_totals.keys()), list(payment_totals.values()), width=250, height=205),
+    ]], colWidths=[440, 260])
+    charts.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    elementos.append(charts)
+    elementos.append(Spacer(1, 12))
     
     data = [['ID', 'Fecha y Hora', 'Cliente', 'Mesa', 'Mesero', 'Artículos', 'Total', 'Estado']]
     
@@ -932,31 +1210,18 @@ def exportar_historial_pdf(start_date: Optional[str] = Query(None), end_date: Op
         dt_str = f"{v.date.strftime('%Y-%m-%d')}\n{v.hour.strftime('%H:%M:%S')}"
         data.append([str(v.ticket_id), Paragraph(dt_str, styles["Normal"]), cliente, mesa, mesero, str(len(pedido.detalles) if pedido else 0), f"${v.total_paid:.2f}", estado])
     
-    t = Table(data, colWidths=[40, 90, 110, 60, 110, 60, 80, 80])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.white),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-        ('INNERGRID', (0,0), (-1,-1), 0.25, colors.HexColor("#d3b895")),
-        ('BOX', (0,0), (-1,-1), 1, colors.HexColor("#90694a")),
-        ('PADDING', (0,0), (-1,-1), 8)
-    ]))
-    
-    for i in range(1, len(data)):
-        if i % 2 == 0:
-            t.setStyle(TableStyle([('BACKGROUND', (0,i), (-1,i), colors.HexColor("#fcf7fb"))]))
+    t = styled_table(data, col_widths=[40, 90, 110, 60, 110, 60, 80, 80], font_size=7)
             
     elementos.append(t)
-    doc.build(elementos)
+    doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=historial_ventas.pdf"})
 
 
 @router.get("/pedidos/{pedido_id}/detalles")
 def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
     pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
-    if not pedido: return {"error": "Pedido no encontrado"}
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
     
     venta = db.query(HistorialVenta).filter(HistorialVenta.order_id == pedido_id).first()
     detalles = db.query(DetallePedido).filter(DetallePedido.order_id == pedido_id).all()
@@ -974,7 +1239,7 @@ def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
             })
             
     cliente = "Público en General"
-    mesa = venta.table_name if venta else (pedido.table_name if pedido.table_name else "Mostrador")
+    mesa = venta.table_name if venta else (f"Mesa {pedido.mesa.number}" if pedido.mesa else "Mostrador")
     mesero = pedido.waiter.name if pedido.waiter else "Caja"
     
     tips = venta.tips if venta and venta.tips is not None else 0.0
@@ -999,15 +1264,21 @@ def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
 def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.chart import BarChart, LineChart, Reference
     import tempfile
     import os
     
     fin_data = get_reporte_financiero(periodo, db)
     prod_data = get_reporte_productos(periodo, db)
+    if periodo == "ESTEMES" and not prod_data and float(fin_data.get("ventas_brutas", 0) or 0) == 0:
+        periodo = "ULTIMOSTRINTA"
+        fin_data = get_reporte_financiero(periodo, db)
+        prod_data = get_reporte_productos(periodo, db)
     
     wb = Workbook()
     ws = wb.active
-    ws.title = "Reporte_Financiero"
+    ws.title = "Datos_Financieros"
+    ws.sheet_view.showGridLines = False
     
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
@@ -1017,8 +1288,8 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
                     top=Side(style='thin', color='d3b895'), 
                     bottom=Side(style='thin', color='d3b895'))
                     
-    ws.append(["Periodo", "Ingresos", "Costos Insumos", "Gasto Operativo", "Utilidad Neta"])
-    for col_num in range(1, 6):
+    ws.append(["Periodo", "Ventas cobradas (MXN)", "Tickets emitidos", "Ticket promedio (MXN)"])
+    for col_num in range(1, 5):
         cell = ws.cell(row=1, column=col_num)
         cell.font = header_font
         cell.fill = header_fill
@@ -1028,11 +1299,13 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
     for idx, s in enumerate(fin_data['semanas'], 2):
         ws.cell(row=idx, column=1, value=s['periodo'])
         ws.cell(row=idx, column=2, value=float(s['ventas_brutas']))
-        ws.cell(row=idx, column=3, value=float(s['costo_insumos']))
-        ws.cell(row=idx, column=4, value=float(s['gasto_operativo']))
-        ws.cell(row=idx, column=5, value=float(s['utilidad_neta']))
+        ws.cell(row=idx, column=3, value=int(s['tickets']))
+        ws.cell(row=idx, column=4, value=float(s['ticket_promedio']))
+        ws.cell(row=idx, column=2).number_format = '$#,##0.00'
+        ws.cell(row=idx, column=4).number_format = '$#,##0.00'
         
-    ws2 = wb.create_sheet(title="Top_Productos")
+    ws2 = wb.create_sheet(title="Datos_Productos")
+    ws2.sheet_view.showGridLines = False
     ws2.append(["Producto", "Categoría", "Unidades Vendidas", "Recaudación"])
     for col_num in range(1, 5):
         cell = ws2.cell(row=1, column=col_num)
@@ -1046,6 +1319,76 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
         ws2.cell(row=idx, column=2, value=p['category'])
         ws2.cell(row=idx, column=3, value=p['units_sold'])
         ws2.cell(row=idx, column=4, value=float(p['revenue']))
+
+    # Dashboard visual: las gráficas son objetos nativos y editables en Excel.
+    dashboard = wb.create_sheet("Dashboard", 0)
+    dashboard.sheet_view.showGridLines = False
+    dashboard.sheet_properties.tabColor = "90694A"
+    dashboard.merge_cells("B1:N1")
+    dashboard["B1"] = "Dashboard de ventas · Coffee-Code"
+    dashboard["B1"].font = Font(size=21, bold=True, color="352728")
+    dashboard.merge_cells("B2:N2")
+    dashboard["B2"] = period_label(periodo=periodo)
+    dashboard["B2"].font = Font(size=9, color="756A6B")
+    dashboard.row_dimensions[1].height = 38
+    from openpyxl.drawing.image import Image as ExcelImage
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.png")
+    if os.path.exists(logo_path):
+        logo = ExcelImage(logo_path)
+        logo.width = 64
+        logo.height = 64
+        dashboard.add_image(logo, "A1")
+
+    summary = [
+        ("VENTAS COBRADAS", float(fin_data['ventas_brutas']), '$#,##0.00'),
+        ("TICKETS", int(fin_data['tickets_emitidos']), '0'),
+        ("TICKET PROMEDIO", float(fin_data['ticket_promedio']), '$#,##0.00'),
+        ("UNIDADES VENDIDAS", sum(int(product['units_sold']) for product in prod_data), '0'),
+    ]
+    for index, (label, value, number_format) in enumerate(summary):
+        column = 1 + index * 3
+        dashboard.cell(row=4, column=column, value=label)
+        dashboard.cell(row=4, column=column + 1, value=value)
+        dashboard.cell(row=4, column=column).font = Font(size=8, bold=True, color="756A6B")
+        dashboard.cell(row=4, column=column + 1).font = Font(size=15, bold=True, color="352728")
+        dashboard.cell(row=4, column=column).fill = dashboard.cell(row=4, column=column + 1).fill = PatternFill("solid", fgColor="F5EDE6")
+        dashboard.cell(row=4, column=column + 1).number_format = number_format
+
+    finance_chart = BarChart()
+    finance_chart.type = "col"
+    finance_chart.style = 10
+    finance_chart.title = "Ventas cobradas por periodo"
+    finance_chart.y_axis.title = "MXN"
+    finance_chart.height = 9
+    finance_chart.width = 17
+    finance_chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=1 + len(fin_data['semanas'])), titles_from_data=True)
+    finance_chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=1 + len(fin_data['semanas'])))
+    dashboard.add_chart(finance_chart, "A7")
+
+    ticket_chart = LineChart()
+    ticket_chart.style = 13
+    ticket_chart.title = "Tickets emitidos por periodo"
+    ticket_chart.y_axis.title = "Tickets"
+    ticket_chart.height = 9
+    ticket_chart.width = 15
+    ticket_chart.add_data(Reference(ws, min_col=3, min_row=1, max_row=1 + len(fin_data['semanas'])), titles_from_data=True)
+    ticket_chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=1 + len(fin_data['semanas'])))
+    dashboard.add_chart(ticket_chart, "J7")
+
+    if prod_data:
+        product_chart = BarChart()
+        product_chart.type = "bar"
+        product_chart.style = 10
+        product_chart.title = "Top productos por unidades"
+        product_chart.x_axis.title = "Unidades"
+        product_chart.height = 9
+        product_chart.width = 15
+        product_chart.add_data(Reference(ws2, min_col=3, min_row=1, max_row=1 + min(len(prod_data), 10)), titles_from_data=True)
+        product_chart.set_categories(Reference(ws2, min_col=1, min_row=2, max_row=1 + min(len(prod_data), 10)))
+        product_chart.legend = None
+        dashboard.add_chart(product_chart, "A25")
+    for column in range(1, 16):
+        dashboard.column_dimensions[__import__('openpyxl').utils.get_column_letter(column)].width = 13
         
     file_path = os.path.join(tempfile.gettempdir(), "reporte_graficas.xlsx")
     wb.save(file_path)
@@ -1060,48 +1403,64 @@ def exportar_graficas_pdf(periodo: str = "ESTEMES", db: Session = Depends(get_db
     
     fin_data = get_reporte_financiero(periodo, db)
     prod_data = get_reporte_productos(periodo, db)
+    if periodo == "ESTEMES" and not prod_data and float(fin_data.get("ventas_brutas", 0) or 0) == 0:
+        periodo = "ULTIMOSTRINTA"
+        fin_data = get_reporte_financiero(periodo, db)
+        prod_data = get_reporte_productos(periodo, db)
     
     file_path = os.path.join(tempfile.gettempdir(), "reporte_graficas.pdf")
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Reporte Gráficas", author="Coffee-Code")
     elementos = []
     
-    title_style = ParagraphStyle(name="TitleStyle", fontSize=16, textColor=colors.HexColor("#90694a"), alignment=1, fontName="Helvetica-Bold")
-    elementos.append(Paragraph(r"Resumen Financiero Mensual", title_style))
-    elementos.append(Spacer(1, 15))
-    
-    data_fin = [["Periodo", "Ingresos", "Costos Insumos", "Gasto Operativo", "Utilidad Neta"]]
+    elementos.extend(report_header("Ventas y actividad", period_label(periodo=periodo)))
+    elementos.append(kpi_cards([
+        ("Ventas cobradas", f"${float(fin_data['ventas_brutas']):,.2f}"),
+        ("Tickets", f"{int(fin_data['tickets_emitidos']):,}"),
+        ("Ticket promedio", f"${float(fin_data['ticket_promedio']):,.2f}"),
+        ("Unidades", f"{sum(int(product['units_sold']) for product in prod_data):,}"),
+    ], width=500))
+    elementos.append(Spacer(1, 14))
+    elementos.append(bar_chart(
+        "Ventas cobradas por periodo",
+        [s['periodo'] for s in fin_data['semanas']],
+        [("Ventas", [s['ventas_brutas'] for s in fin_data['semanas']])],
+        width=500,
+        height=210,
+    ))
+    elementos.append(Spacer(1, 12))
+
+    elementos.append(bar_chart(
+        "Tickets emitidos por periodo",
+        [s['periodo'] for s in fin_data['semanas']],
+        [("Tickets", [s['tickets'] for s in fin_data['semanas']])],
+        width=500,
+        height=175,
+    ))
+    elementos.append(Spacer(1, 12))
+
+    data_fin = [["Periodo", "Ventas cobradas", "Tickets", "Ticket promedio"]]
     for s in fin_data['semanas']:
-        data_fin.append([s['periodo'], f"${s['ventas_brutas']:.2f}", f"${s['costo_insumos']:.2f}", f"${s['gasto_operativo']:.2f}", f"${s['utilidad_neta']:.2f}"])
+        data_fin.append([s['periodo'], f"${s['ventas_brutas']:.2f}", str(s['tickets']), f"${s['ticket_promedio']:.2f}"])
         
-    t_fin = Table(data_fin, colWidths=[100, 100, 100, 100, 100])
-    t_fin.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 12),
-        ('GRID', (0,0), (-1,-1), 1, colors.HexColor("#d3b895"))
-    ]))
+    t_fin = styled_table(data_fin, col_widths=[130, 130, 100, 140], font_size=7)
     elementos.append(t_fin)
     elementos.append(Spacer(1, 30))
     
-    elementos.append(Paragraph(r"Top 10 Productos Más Vendidos", title_style))
-    elementos.append(Spacer(1, 15))
+    elementos.append(bar_chart(
+        "Top productos por unidades vendidas",
+        [p['name'] for p in prod_data[:10]],
+        [("Unidades", [p['units_sold'] for p in prod_data[:10]])],
+        width=500,
+        height=205,
+    ))
+    elementos.append(Spacer(1, 12))
     
     data_prod = [["Producto", "Categoría", "Unidades Vendidas", "Recaudación"]]
     for p in prod_data[:10]:
         data_prod.append([p['name'], p['category'], str(p['units_sold']), f"${p['revenue']:.2f}"])
         
-    t_prod = Table(data_prod, colWidths=[150, 100, 100, 100])
-    t_prod.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#90694a")),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'CENTER'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 12),
-        ('GRID', (0,0), (-1,-1), 1, colors.HexColor("#d3b895"))
-    ]))
+    t_prod = styled_table(data_prod, col_widths=[150, 100, 100, 100], font_size=7)
     elementos.append(t_prod)
     
-    doc.build(elementos)
+    doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_graficas.pdf\""})

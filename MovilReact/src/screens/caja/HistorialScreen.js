@@ -16,7 +16,7 @@ export default function HistorialScreen() {
     try {
       const data = await ventasService.getVentas();
       // Mostramos las ventas más recientes primero
-      setVentas(data.reverse());
+      setVentas([...data].sort((a, b) => b.ticket_id - a.ticket_id));
     } catch (error) {
       console.error('Error fetching ventas:', error);
     } finally {
@@ -35,7 +35,7 @@ export default function HistorialScreen() {
   };
 
   const renderVenta = ({ item }) => {
-    const isEfectivo = item.metodo_pago === 'efectivo';
+    const isEfectivo = item.payment_method?.toUpperCase() === 'EFECTIVO';
     
     return (
       <TouchableOpacity 

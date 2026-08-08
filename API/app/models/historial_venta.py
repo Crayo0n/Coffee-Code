@@ -6,7 +6,7 @@ class HistorialVenta(Base):
     __tablename__ = "historial_ventas"
 
     ticket_id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("pedidos.id"), nullable=False)
+    order_id = Column(Integer, ForeignKey("pedidos.id"), nullable=False, unique=True)
     date = Column(Date, nullable=False)
     hour = Column(Time, nullable=False)
     table_name = Column(String(20), nullable=False)

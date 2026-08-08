@@ -49,9 +49,9 @@
                 </div>
               </td>
               <td>
-                {% if mesa.status.lower() == 'libre' %}
+                {% if mesa.status.lower() in ['libre', 'available'] %}
                   <span class="status-badge status-active">LIBRE</span>
-                {% elif mesa.status.lower() == 'ocupada' %}
+                {% elif mesa.status.lower() in ['ocupada', 'busy'] %}
                   <span class="status-badge status-inactive">OCUPADA</span>
                 {% else %}
                   <span class="status-badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b;">{{ mesa.status.upper() }}</span>
@@ -87,7 +87,7 @@
       </h3>
       <button class="btn-close-modal" onclick="closeMesaModal()">&times;</button>
     </div>
-    <form id="mesaRegisterForm" method="POST" action="/mesas/crear">
+    <form id="mesaRegisterForm" method="POST" action="/mesas/crear" novalidate>
       <div class="modal-body">
         
         <div class="modal-section">
@@ -98,7 +98,7 @@
             <input type="number" id="mesaNumber" name="number" placeholder="Ej: 1, 2, 3..." required min="1">
           </div>
           
-          <input type="hidden" name="status" value="Libre">
+          <input type="hidden" name="status" value="available">
           
         </div>
 

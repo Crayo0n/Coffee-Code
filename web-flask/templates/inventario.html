@@ -9,12 +9,12 @@
       <h1>Inventario de Productos</h1>
       <p>Controla de manera ágil las bebidas, postres y alimentos del catálogo del menú.</p>
     </div>
-    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-      <button onclick="exportarProductos('excel')" class="btn btn-secondary" style="display: flex; align-items: center; gap: 6px;">
+    <div class="inventory-header-actions">
+      <button type="button" onclick="exportarProductos('excel')" class="btn btn-secondary" style="display: flex; align-items: center; gap: 6px;">
         <i class="fas fa-file-excel"></i>
         <span>Excel</span>
       </button>
-      <button onclick="exportarProductos('pdf')" class="btn btn-danger" style="display: flex; align-items: center; gap: 6px;">
+      <button type="button" onclick="exportarProductos('pdf')" class="btn btn-danger" style="display: flex; align-items: center; gap: 6px;">
         <i class="fas fa-file-pdf"></i>
         <span>PDF</span>
       </button>
@@ -45,10 +45,9 @@
       <div class="toolbar-filters">
         <select id="productCategoryFilter" onchange="filterProductsTable()">
           <option value="ALL">Todas las Categorías</option>
-          <option value="BEBIDA_CALIENTE">Bebidas Calientes</option>
-          <option value="BEBIDA_FRIA">Bebidas Frías</option>
-          <option value="REPOSTERIA">Repostería</option>
-          <option value="OTROS">Otros</option>
+          {% for category in categories %}
+          <option value="{{ category.name }}">{{ category.name }}</option>
+          {% endfor %}
         </select>
       </div>
     </div>
@@ -105,7 +104,7 @@
               <td style="text-align: right; white-space: nowrap;">
                 {% set product_photo = product.photo or '' %}
                 <button class="btn-icon" style="color: var(--color-primary); vertical-align: middle;" title="Editar Producto"
-                  onclick="openEditProductModal('{{ product.id }}', '{{ product.name }}', '{{ product.price }}', '{{ product.stock if product.stock is not none else 0 }}', '{{ product.category_id if product.category_id else 0 }}', '{{ product.status_id if product.status_id else 1 }}', '{{ product_photo }}')">
+                  onclick='openEditProductModal({{ product.id|tojson }}, {{ product.name|tojson }}, {{ product.price|tojson }}, {{ (product.stock if product.stock is not none else 0)|tojson }}, {{ (product.category_id if product.category_id else 0)|tojson }}, {{ (product.status_id if product.status_id else 1)|tojson }}, {{ product_photo|tojson }})'>
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="18" height="18">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
@@ -129,81 +128,85 @@
      MODAL: AGREGAR O EDITAR PRODUCTO
      ========================================== -->
 <div class="modal-overlay" id="productModalOverlay">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 id="modalProductTitle">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="22" height="22" style="color: var(--color-primary); flex-shrink: 0; margin-right: 8px;">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-        </svg>
-        <span id="modalProductTitleText">Registrar Nuevo Producto</span>
-      </h3>
-      <button class="btn-close-modal" onclick="closeProductModal()">&times;</button>
+  <div class="modal-card entity-modal-card" role="dialog" aria-modal="true" aria-labelledby="modalProductTitleText">
+    <div class="modal-header entity-modal-header">
+      <div class="entity-modal-heading">
+        <span class="entity-modal-icon"><i class="fas fa-box-open"></i></span>
+        <div>
+          <span class="entity-modal-eyebrow" id="modalProductModeText">Nuevo registro</span>
+          <h3 id="modalProductTitleText">Agregar producto</h3>
+          <p id="modalProductDescription">Añade un artículo al catálogo y define su disponibilidad.</p>
+        </div>
+      </div>
+      <button class="btn-close-modal" type="button" onclick="closeProductModal()" aria-label="Cerrar">&times;</button>
     </div>
-    <form id="productRegisterForm" method="POST" action="/inventario/crear">
+    <form id="productRegisterForm" method="POST" action="/inventario/crear" novalidate>
       <input type="hidden" id="editProductId" name="_product_id" value="">
-      <div class="modal-body">
+      <div class="modal-body entity-modal-body">
         
         <!-- Sección 1: Información Básica del Producto -->
-        <div class="modal-section">
-          <div class="modal-section-title">Detalles del Producto</div>
+        <section class="modal-section entity-form-section">
+          <div class="entity-section-heading"><span><i class="far fa-rectangle-list"></i></span><div><strong>Información del producto</strong><small>Imagen, nombre, precio y existencias actuales.</small></div></div>
           
-          <div class="form-group">
-            <label>Foto del Producto</label>
-            <div class="photo-upload-container">
+          <div class="form-group entity-photo-field">
+            <label>Imagen del producto</label>
+            <div class="photo-upload-container entity-photo-upload">
               <div class="photo-preview-square" id="productPhotoPreview">
+                <span class="entity-photo-placeholder" id="productPhotoPlaceholder"><i class="fas fa-mug-hot"></i></span>
               </div>
               <div class="upload-btn-wrapper">
-                <label class="btn-upload" for="newProductPhotoFile">Subir Imagen</label>
-                <input type="file" id="newProductPhotoFile" accept="image/*" onchange="previewProductPhoto(event)">
-                <span class="upload-instructions">Recomendado: 1:1, JPG o PNG</span>
+                <label class="btn-upload" for="newProductPhotoFile"><i class="fas fa-cloud-arrow-up"></i> Seleccionar imagen</label>
+                <input type="file" id="newProductPhotoFile" accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif" onchange="previewProductPhoto(event)">
+                <span class="upload-instructions">Formato 1:1 recomendado · JPG, PNG, WebP o GIF · máximo 4 MB</span>
               </div>
               <input type="hidden" id="newProductPhotoData" name="photo">
             </div>
           </div>
 
-          <div class="form-group">
-            <label for="newProductName">Nombre del Producto</label>
-            <input type="text" id="newProductName" name="name" placeholder="Ej: Espresso con Hielo" required>
+          <div class="entity-field-grid entity-field-grid-3">
+            <div class="form-group entity-field-wide">
+              <label for="newProductName">Nombre del producto</label>
+              <input type="text" id="newProductName" name="name" placeholder="Ej. Espresso con hielo" required>
+            </div>
+            <div class="form-group">
+              <label for="newProductPrice">Precio de venta</label>
+              <div class="entity-input-prefix"><span>$</span><input type="number" min="0" step="0.01" id="newProductPrice" name="price" placeholder="45.00" required></div>
+            </div>
+            <div class="form-group">
+              <label for="newProductStock">Existencias</label>
+              <input type="number" min="0" step="1" id="newProductStock" name="stock" placeholder="50" required>
+            </div>
           </div>
-          
-          <div class="form-group">
-            <label for="newProductPrice">Precio de Venta ($)</label>
-            <input type="number" step="0.01" id="newProductPrice" name="price" placeholder="Ej: 45.00" required>
-          </div>
-          
-          <div class="form-group">
-            <label for="newProductStock">Stock Inicial</label>
-            <input type="number" id="newProductStock" name="stock" placeholder="Ej: 50" required>
-          </div>
-        </div>
+        </section>
 
         <!-- Sección 2: Configuración de Categoría y Estado -->
-        <div class="modal-section">
-          <div class="modal-section-title">Clasificación y Disponibilidad</div>
-          
-          <div class="form-group">
-            <label for="newProductCategory">Categoría</label>
-            <select id="newProductCategory" name="category_id" required>
-              <option value="" disabled selected>Selecciona una categoría...</option>
-              {% for category in categories %}
-                <option value="{{ category.id }}">{{ category.name }}</option>
-              {% endfor %}
-            </select>
-          </div>
+        <section class="modal-section entity-form-section">
+          <div class="entity-section-heading"><span><i class="fas fa-tags"></i></span><div><strong>Clasificación y disponibilidad</strong><small>Organiza el artículo y controla si puede venderse.</small></div></div>
+          <div class="entity-field-grid">
+            <div class="form-group">
+              <label for="newProductCategory">Categoría</label>
+              <select id="newProductCategory" name="category_id" required>
+                <option value="" disabled selected>Selecciona una categoría</option>
+                {% for category in categories %}
+                  <option value="{{ category.id }}">{{ category.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
 
-          <div class="form-group">
-            <label for="newProductStatus">Disponibilidad Inicial</label>
-            <select id="newProductStatus" name="status_id" required>
-              <option value="1">Disponible</option>
-              <option value="2">No Disponible</option>
-            </select>
+            <div class="form-group">
+              <label for="newProductStatus">Disponibilidad</label>
+              <select id="newProductStatus" name="status_id" required>
+                <option value="1">Disponible para venta</option>
+                <option value="2">No disponible</option>
+              </select>
+            </div>
           </div>
-        </div>
+        </section>
 
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer entity-modal-footer">
         <button type="button" class="btn btn-secondary" onclick="closeProductModal()">Cancelar</button>
-        <button type="submit" class="btn btn-primary">Guardar Producto</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk"></i><span id="productSubmitText">Guardar producto</span></button>
       </div>
     </form>
   </div>
@@ -247,7 +250,7 @@
       <!-- Formulario nueva categoría -->
       <div class="modal-section">
         <div class="modal-section-title">Nueva Categoría</div>
-        <form id="newCategoryForm" method="POST" action="/categorias/crear">
+        <form id="newCategoryForm" method="POST" action="/categorias/crear" novalidate>
           <div class="form-group" style="margin-bottom: 0;">
             <label for="newCategoryName">Nombre de la Categoría</label>
             <div style="display: flex; gap: 10px; align-items: flex-end;">
@@ -263,14 +266,38 @@
     </div>
   </div>
 </div>
+
+<!-- Visor de reportes de inventario -->
+<div id="reportViewerModal" class="modal report-viewer-overlay" hidden>
+  <div class="modal-content doc-modal report-viewer-card" role="dialog" aria-modal="true" aria-labelledby="reportViewerTitle">
+    <div class="report-viewer-header">
+      <div class="report-viewer-heading">
+        <span><i class="fas fa-chart-column"></i></span>
+        <div><small>Vista previa</small><h3 id="reportViewerTitle">Reporte de inventario</h3></div>
+      </div>
+      <button type="button" class="report-viewer-close" onclick="closeReportViewer()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div id="reportViewerBody" class="report-viewer-body"></div>
+    <div class="report-viewer-footer">
+      <button type="button" id="reportViewerDownload" class="btn btn-primary"><i class="fas fa-download"></i> Descargar original</button>
+      <button type="button" class="btn btn-secondary" onclick="closeReportViewer()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <script>
   function exportarProductos(formato) {
-    const categoria = document.getElementById("productCategoryFilter").value;
-    let url = `http://localhost:8000/api/estadisticas/productos/${formato}`;
+    const categorySelect = document.getElementById("productCategoryFilter");
+    const categoria = categorySelect.value;
+    let url = `/api/reportes/productos/${formato}`;
     if (categoria && categoria !== "ALL") {
       url += `?categoria=${encodeURIComponent(categoria)}`;
     }
-    window.open(url, "_blank");
+    openReportViewer(
+      url,
+      formato,
+      formato === 'excel' ? 'Inventario de productos · Excel' : 'Inventario de productos · PDF'
+    );
   }
 </script>
 {% endblock %}

@@ -8,6 +8,11 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coffeecode -d coffeecode_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     networks:
       - coffeecode_network
 
@@ -23,7 +28,13 @@ services:
     env_file:
       - ./API/.env
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - coffeecode_network
 
@@ -37,8 +48,16 @@ services:
       - ./web-flask:/app
     environment:
       - API_URL=http://web:8000/api
+      - FLASK_DEBUG=0
+      - FLASK_SECRET_KEY=coffeecode-local-session-change-this
     depends_on:
-      - web
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - coffeecode_network
 

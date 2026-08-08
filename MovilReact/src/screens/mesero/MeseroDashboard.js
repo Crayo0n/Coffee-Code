@@ -7,6 +7,7 @@ import { pedidosService } from '../../services/pedidosService';
 import { mesasService } from '../../services/mesasService';
 import { AuthContext } from '../../context/AuthContext';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
+import { calculateOrderTotal, getTableNumber, isTableBusy } from '../../utils/orders';
 
 export default function MeseroDashboard() {
   const { userInfo } = useContext(AuthContext);
@@ -102,10 +103,10 @@ export default function MeseroDashboard() {
           <Ionicons name="restaurant" size={20} color={colors.coffee} />
         </View>
         <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text style={styles.cardTitle}>Mesa {item.mesa_id}</Text>
+          <Text style={styles.cardTitle}>Mesa {getTableNumber(item)}</Text>
           <Text style={styles.cardSubtitle}>Ticket #{item.id.toString().padStart(3, '0')}</Text>
         </View>
-        <Text style={styles.cardTotal}>${(item.detalles ? item.detalles.reduce((sum, d) => sum + ((d.producto?.price || d.producto?.precio || 0) * (d.quantity || d.cantidad || 0)), 0) : (item.total || 0)).toFixed(2)}</Text>
+        <Text style={styles.cardTotal}>${calculateOrderTotal(item).toFixed(2)}</Text>
       </View>
       <View style={styles.cardFooter}>
         {getStatusBadge(item.status)}
@@ -129,7 +130,7 @@ export default function MeseroDashboard() {
 
         <View style={styles.statsContainer}>
           <View style={styles.statBox}>
-            <Text style={styles.statValue}>{mesas.filter(m => m.status === 'ocupada').length}</Text>
+            <Text style={styles.statValue}>{mesas.filter(isTableBusy).length}</Text>
             <Text style={styles.statLabel}>Mesas Activas</Text>
           </View>
           <View style={styles.statBox}>

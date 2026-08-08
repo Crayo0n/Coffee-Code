@@ -2,7 +2,7 @@ import client from '../api/client';
 
 export const mesasService = {
   getMesas: async () => {
-    const response = await client.get('/api/mesas/');
+    const response = await client.get('/api/mesas');
     return response.data;
   },
   

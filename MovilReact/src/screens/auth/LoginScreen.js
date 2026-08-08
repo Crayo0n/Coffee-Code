@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AuthContext } from '../../context/AuthContext';
 import { authService } from '../../services/authService';
 import { colors } from '../../theme/colors';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -38,19 +39,19 @@ export default function LoginScreen() {
   }, []);
 
   const handleLogin = async () => {
-    if (!email || !password) {
-      Alert.alert('Error', 'Por favor ingresa correo y contraseña');
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      Alert.alert('Datos incompletos', 'Ingresa tu correo y contraseña para continuar.');
       return;
     }
     
     setLoading(true);
     try {
-      const data = await authService.login(email, password);
-      // data: { access_token, token_type, user: { id, nombre, email, rol, status } }
-      login(data.access_token, data.user);
+      Keyboard.dismiss();
+      const data = await authService.login(normalizedEmail, password);
+      await login(data.access_token, data.user);
     } catch (error) {
-      const msg = error.response?.data?.detail || 'Error al iniciar sesión';
-      Alert.alert('Error', msg);
+      Alert.alert('No pudimos iniciar sesión', getApiErrorMessage(error, 'Revisa tus datos e intenta nuevamente.'));
     } finally {
       setLoading(false);
     }
@@ -80,7 +81,7 @@ export default function LoginScreen() {
                   <Image source={require('../../../assets/LOGOCOFFECODE.png')} style={styles.logo} />
                 </View>
                 <Text style={styles.welcomeText}>Bienvenido</Text>
-                <Text style={styles.brandText}>COFFEE CODE</Text>
+                <Text style={styles.brandText}>Tu operación Coffee Code, en un solo lugar</Text>
               </View>
 
               <View style={styles.formContainer}>
@@ -96,6 +97,10 @@ export default function LoginScreen() {
                     autoCapitalize="none"
                     keyboardType="email-address"
                     autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="username"
+                    returnKeyType="next"
+                    accessibilityLabel="Correo electrónico"
                   />
                 </View>
 
@@ -110,8 +115,18 @@ export default function LoginScreen() {
                     value={password}
                     onChangeText={setPassword}
                     autoCorrect={false}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    returnKeyType="done"
+                    onSubmitEditing={handleLogin}
+                    accessibilityLabel="Contraseña"
                   />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(!showPassword)}
+                    style={styles.eyeIcon}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
                     <Ionicons 
                       name={showPassword ? "eye-outline" : "eye-off-outline"} 
                       size={20} 
@@ -120,14 +135,18 @@ export default function LoginScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity style={styles.forgotPasswordContainer}>
-                  <Text style={styles.forgotPasswordText}>¿Olvidaste tu Contraseña?</Text>
+                <TouchableOpacity
+                  style={styles.forgotPasswordContainer}
+                  onPress={() => Alert.alert('Recuperar acceso', 'Solicita al administrador que restablezca tu contraseña desde el panel web.')}
+                >
+                  <Text style={styles.forgotPasswordText}>¿Necesitas recuperar tu acceso?</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity 
-                  style={styles.loginButton} 
+                  style={[styles.loginButton, loading && styles.loginButtonDisabled]}
                   onPress={handleLogin}
                   disabled={loading}
+                  accessibilityRole="button"
                 >
                   {loading ? (
                     <ActivityIndicator color={colors.white} />
@@ -147,18 +166,19 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.mint,
+    backgroundColor: colors.light,
   },
   container: {
     flex: 1,
-    backgroundColor: colors.mint,
+    backgroundColor: colors.light,
   },
   scrollContainer: {
     flexGrow: 1,
     justifyContent: 'center',
   },
   innerContainer: {
-    padding: 24,
+    paddingHorizontal: 22,
+    paddingVertical: 28,
     flex: 1,
     justifyContent: 'center',
   },
@@ -168,8 +188,8 @@ const styles = StyleSheet.create({
   },
   logoContainer: {
     backgroundColor: colors.white,
-    padding: 16,
-    borderRadius: 24,
+    padding: 14,
+    borderRadius: 26,
     marginBottom: 16,
     shadowColor: colors.dark,
     shadowOffset: { width: 0, height: 4 },
@@ -178,29 +198,31 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   logo: {
-    width: 60,
-    height: 60,
+    width: 68,
+    height: 68,
     resizeMode: 'contain',
   },
   welcomeText: {
-    fontSize: 32,
-    fontWeight: 'bold',
+    fontSize: 34,
+    fontWeight: '900',
     color: colors.dark,
     marginBottom: 4,
   },
   brandText: {
-    fontSize: 12,
+    maxWidth: 260,
+    textAlign: 'center',
+    fontSize: 13,
     color: colors.darkLight,
     fontWeight: '600',
-    letterSpacing: 1,
+    lineHeight: 19,
   },
   formContainer: {
     backgroundColor: colors.white,
-    borderRadius: 32,
+    borderRadius: 28,
     padding: 24,
     shadowColor: colors.dark,
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 20,
     elevation: 5,
   },
@@ -212,10 +234,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   inputContainer: {
-    backgroundColor: colors.white,
+    backgroundColor: '#FFFCFE',
     borderWidth: 1,
-    borderColor: colors.darkLightest,
-    borderRadius: 16,
+    borderColor: colors.border,
+    borderRadius: 15,
     marginBottom: 8,
     overflow: 'hidden',
     position: 'relative',
@@ -256,9 +278,17 @@ const styles = StyleSheet.create({
   loginButton: {
     backgroundColor: colors.coffee,
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 15,
     alignItems: 'center',
+    minHeight: 54,
+    justifyContent: 'center',
+    shadowColor: colors.coffee,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 4,
   },
+  loginButtonDisabled: { opacity: 0.72 },
   loginButtonText: {
     color: colors.white,
     fontWeight: 'bold',

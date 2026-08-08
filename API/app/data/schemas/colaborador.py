@@ -20,6 +20,7 @@ class ColaboradorUpdate(BaseModel):
     photo: Optional[str] = None
     status: Optional[str] = None
     password: Optional[str] = None
+    password_confirmation: Optional[str] = None
 
 class ColaboradorPasswordUpdate(BaseModel):
     current_password: str

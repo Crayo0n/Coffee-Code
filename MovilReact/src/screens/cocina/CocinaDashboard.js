@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 import { pedidosService } from '../../services/pedidosService';
 import { AuthContext } from '../../context/AuthContext';
+import { getItemQuantity, getTableNumber } from '../../utils/orders';
 
 export default function CocinaDashboard() {
   const { userInfo } = useContext(AuthContext);
@@ -77,13 +78,13 @@ export default function CocinaDashboard() {
         <View style={styles.cardHeader}>
           <View>
             <Text style={[styles.ticketTitle, isCompletado && styles.textMuted]}>Ticket #{item.id.toString().padStart(3, '0')}</Text>
-            <Text style={[styles.ticketSubtitle, isCompletado && styles.textMuted]}>Mesa {item.mesa_id}</Text>
+            <Text style={[styles.ticketSubtitle, isCompletado && styles.textMuted]}>Mesa {getTableNumber(item)}</Text>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <View style={[styles.timeBadge, isCompletado && styles.timeBadgeCompletado]}>
               <Ionicons name="time-outline" size={14} color={isCompletado ? colors.darkLight : colors.coffee} />
               <Text style={[styles.timeText, isCompletado && styles.textMuted]}>
-                {new Date(item.fecha).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                {item.created_at ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Ahora'}
               </Text>
             </View>
             {isPreparando && (
@@ -107,7 +108,7 @@ export default function CocinaDashboard() {
                 <Ionicons name="radio-button-off" size={20} color={colors.darkLight} />
               )}
             </View>
-            <Text style={[styles.itemQty, isCompletado && styles.textMuted]}>{detalle.cantidad}x</Text>
+            <Text style={[styles.itemQty, isCompletado && styles.textMuted]}>{getItemQuantity(detalle)}x</Text>
             <View style={{ flex: 1 }}>
               <Text style={[styles.itemName, isCompletado && styles.textMuted]}>{detalle.producto?.name || detalle.producto?.nombre}</Text>
               {detalle.notas ? <Text style={[styles.itemNotes, isCompletado && styles.textMuted]}>{detalle.notas}</Text> : null}

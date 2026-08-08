@@ -1,15 +1,16 @@
-from pydantic import BaseModel
-from typing import Optional
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 class MesaBase(BaseModel):
-    number: int
-    status: Optional[str] = "available"
+    number: int = Field(gt=0)
+    status: Literal["available", "busy"] = "available"
 
 class MesaCreate(MesaBase):
     pass
 
 class MesaUpdateStatus(BaseModel):
-    status: str
+    status: Literal["available", "busy"]
 
 class MesaResponse(MesaBase):
     id: int

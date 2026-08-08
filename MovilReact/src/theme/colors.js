@@ -6,6 +6,12 @@ export const colors = {
   sand: '#D3B895',
   danger: '#ff4757',
   white: '#FFFFFF',
+  coffeeDark: '#68472F',
+  coffeeLight: 'rgba(144, 105, 74, 0.12)',
+  darkMuted: '#756A6B',
+  border: '#E8DFD8',
+  success: '#5E8F7B',
+  warning: '#D58A3A',
   
   // Helpers with opacity (often needed in React Native for shadows/borders)
   mintLight: 'rgba(171, 194, 186, 0.2)',

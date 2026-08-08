@@ -9,6 +9,11 @@ def seed_database():
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS stock INTEGER DEFAULT 50;"))
             conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS description VARCHAR(255);"))
+            conn.execute(text("ALTER TABLE productos ALTER COLUMN photo DROP NOT NULL;"))
+            conn.execute(text("ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_historial_ventas_order_id ON historial_ventas (order_id);"))
+            conn.execute(text("UPDATE mesas SET status = 'available' WHERE LOWER(status) IN ('libre', 'disponible', 'available');"))
+            conn.execute(text("UPDATE mesas SET status = 'busy' WHERE LOWER(status) IN ('ocupada', 'ocupado', 'busy');"))
             conn.commit()
     except Exception as e:
         print(f"Migraciones ignoradas o fallidas: {e}")

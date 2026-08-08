@@ -9,8 +9,17 @@ from .data.config import settings
 from .data.database import get_db
 from . import models
 
-# Flujo OAuth2 para extraer el Token de la cabecera Authorization
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+# Flujo OAuth2 mostrado en la documentación interactiva. El endpoint indicado
+# entrega tokens únicamente al administrador principal; los clientes normales
+# conservan sus endpoints de inicio de sesión existentes.
+oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="/api/auth/acceso-documentacion",
+    scheme_name="Acceso del administrador principal",
+    description=(
+        "Autorización exclusiva para consultar y probar la API desde Swagger. "
+        "Usa el correo y la contraseña de la cuenta administradora principal."
+    ),
+)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:

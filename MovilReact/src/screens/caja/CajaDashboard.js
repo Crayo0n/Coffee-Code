@@ -7,6 +7,7 @@ import { pedidosService } from '../../services/pedidosService';
 import { ventasService } from '../../services/ventasService';
 import { AuthContext } from '../../context/AuthContext';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
+import { calculateOrderTotal, getTableNumber } from '../../utils/orders';
 
 export default function CajaDashboard() {
   const { userInfo } = useContext(AuthContext);
@@ -77,10 +78,10 @@ export default function CajaDashboard() {
       <View style={[styles.card, isUrgent ? styles.cardUrgent : styles.cardNormal]}>
         <View style={styles.cardInfo}>
           <View style={styles.cardTextContainer}>
-            <Text style={[styles.cardTitle, isUrgent && styles.textWhite]}>Mesa {item.mesa_id}</Text>
+            <Text style={[styles.cardTitle, isUrgent && styles.textWhite]}>Mesa {getTableNumber(item)}</Text>
             <Text style={[styles.cardSubtitle, isUrgent && styles.textWhiteOpacity]}>TKT #{item.id.toString().padStart(3, '0')}</Text>
           </View>
-          <Text style={[styles.cardTotal, isUrgent && styles.textWhite]}>${(item.detalles ? item.detalles.reduce((sum, d) => sum + ((d.producto?.price || d.producto?.precio || 0) * (d.quantity || d.cantidad || 0)), 0) : (item.total || 0)).toFixed(2)}</Text>
+          <Text style={[styles.cardTotal, isUrgent && styles.textWhite]}>${calculateOrderTotal(item).toFixed(2)}</Text>
         </View>
         <TouchableOpacity 
           style={[styles.actionBtn, isUrgent ? styles.actionBtnWhite : styles.actionBtnDark]}

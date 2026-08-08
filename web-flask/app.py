@@ -1,13 +1,33 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Flask, Response, abort, render_template, request, redirect, url_for, session, flash, jsonify
+import base64
 import requests
 from functools import wraps
+import os
+import re
 
 app = Flask(__name__)
-app.secret_key = "coffeecode_premium_secret_session_key"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "coffeecode-local-session-change-this")
 app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024  # 8 MB límite máximo de subida
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
-import os
 API_URL = os.environ.get("API_URL", "http://localhost:8000/api")
+API_TIMEOUT = (4, 30)
+
+@app.get('/health')
+def health():
+    api_health_url = API_URL.rsplit('/api', 1)[0] + '/health'
+    try:
+        upstream = requests.get(api_health_url, timeout=(2, 5))
+        if upstream.status_code == 200:
+            return {"status": "healthy", "api": "connected"}
+    except requests.exceptions.RequestException:
+        pass
+    return {"status": "degraded", "api": "unavailable"}, 503
+
+@app.get('/favicon.ico')
+def favicon():
+    return app.send_static_file('img/logo.png')
 
 # Manejo de error por payload demasiado grande (imagen o formulario > 8MB)
 @app.errorhandler(413)
@@ -41,7 +61,8 @@ def login():
             # Petición OAuth2 a FastAPI
             response = requests.post(
                 f"{API_URL}/auth/login",
-                data={"username": email, "password": password}
+                data={"username": email, "password": password},
+                timeout=API_TIMEOUT,
             )
             
             if response.status_code == 200:
@@ -51,7 +72,8 @@ def login():
                 # Obtener perfil del usuario logueado para validar rol
                 profile_resp = requests.get(
                     f"{API_URL}/colaboradores/me/profile",
-                    headers={"Authorization": f"Bearer {token}"}
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=API_TIMEOUT,
                 )
                 
                 if profile_resp.status_code == 200:
@@ -60,6 +82,8 @@ def login():
                     if profile.get('role') == 'ADMINISTRADOR':
                         # Guardar sesión en cookies de Flask
                         profile['initials'] = ''.join([n[0] for n in profile.get('name', '').split() if n][:2]).upper() if profile.get('name') else 'CC'
+                        profile['has_photo'] = bool(profile.get('photo'))
+                        profile.pop('photo', None)  # Evita guardar una imagen base64 dentro de la cookie.
                         session['token'] = token
                         session['user'] = profile
                         return redirect(url_for('dashboard'))
@@ -68,7 +92,10 @@ def login():
                 else:
                     error = "Error al recuperar el perfil del colaborador."
             else:
-                error = "Correo electrónico o contraseña incorrectos."
+                try:
+                    error = response.json().get("detail", "Correo electrónico o contraseña incorrectos.")
+                except ValueError:
+                    error = "Correo electrónico o contraseña incorrectos."
         except requests.exceptions.RequestException:
             error = "No se pudo conectar con el servidor de la API."
             
@@ -79,6 +106,76 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
+@app.route('/api/my-profile', methods=['GET', 'PUT'])
+@login_required
+def my_profile_api():
+    headers = {"Authorization": f"Bearer {session['token']}"}
+    try:
+        if request.method == 'PUT':
+            payload = request.get_json(silent=True) or {}
+            if 'photo' in payload:
+                photo = payload.get('photo')
+                if photo and (not isinstance(photo, str) or len(photo) > 5_500_000):
+                    return jsonify({"detail": "La foto procesada es demasiado grande."}), 400
+                profile_update = requests.put(
+                    f"{API_URL}/colaboradores/me/profile",
+                    json={"photo": photo},
+                    headers=headers,
+                    timeout=API_TIMEOUT,
+                )
+                if profile_update.status_code != 200:
+                    return jsonify({"detail": profile_update.json().get("detail", "No se pudo actualizar la foto")}), profile_update.status_code
+
+            current_password = payload.get('current_password')
+            new_password = payload.get('new_password')
+            if current_password or new_password:
+                if not current_password or not new_password:
+                    return jsonify({"detail": "Completa la contraseña actual y la nueva contraseña."}), 400
+                password_update = requests.put(
+                    f"{API_URL}/colaboradores/me/password",
+                    json={"current_password": current_password, "new_password": new_password},
+                    headers=headers,
+                    timeout=API_TIMEOUT,
+                )
+                if password_update.status_code != 200:
+                    return jsonify({"detail": password_update.json().get("detail", "No se pudo cambiar la contraseña")}), password_update.status_code
+
+        profile_response = requests.get(
+            f"{API_URL}/colaboradores/me/profile",
+            headers=headers,
+            timeout=API_TIMEOUT,
+        )
+        if profile_response.status_code != 200:
+            return jsonify({"detail": "No se pudo recuperar el perfil."}), profile_response.status_code
+
+        profile = profile_response.json()
+        session_profile = {key: value for key, value in profile.items() if key != 'photo'}
+        session_profile['initials'] = ''.join([part[0] for part in profile.get('name', '').split() if part][:2]).upper() or 'CC'
+        session_profile['has_photo'] = bool(profile.get('photo'))
+        session['user'] = session_profile
+        return jsonify(profile)
+    except requests.exceptions.RequestException:
+        return jsonify({"detail": "No se pudo conectar con la API."}), 503
+
+@app.get('/perfil/foto')
+@login_required
+def profile_photo():
+    headers = {"Authorization": f"Bearer {session['token']}"}
+    try:
+        response = requests.get(f"{API_URL}/colaboradores/me/profile", headers=headers, timeout=API_TIMEOUT)
+        if response.status_code != 200:
+            abort(404)
+        photo = response.json().get('photo') or ''
+        match = re.fullmatch(r"data:(image/(?:png|jpeg|webp|gif));base64,(.+)", photo, re.DOTALL)
+        if match:
+            image_bytes = base64.b64decode(match.group(2), validate=True)
+            return Response(image_bytes, mimetype=match.group(1), headers={"Cache-Control": "no-store, max-age=0"})
+        if photo.startswith(('http://', 'https://')):
+            return redirect(photo)
+    except (requests.exceptions.RequestException, ValueError):
+        pass
+    abort(404)
 
 # --- RUTA DASHBOARD ---
 @app.route('/dashboard')
@@ -145,10 +242,15 @@ def crear_colaborador():
     name = request.form.get('name')
     email = request.form.get('email')
     password = request.form.get('password')
+    password_confirmation = request.form.get('password_confirmation')
     role = request.form.get('role')
     shift = request.form.get('shift')
     photo = request.form.get('photo') or None
-    
+
+    if not password or password != password_confirmation:
+        flash("La confirmación de la contraseña no coincide.", 'error')
+        return redirect(url_for('personal'))
+
     try:
         payload = {
             "name": name,
@@ -176,24 +278,36 @@ def editar_colaborador(id):
     name = request.form.get('name')
     email = request.form.get('email')
     password = request.form.get('password')
+    password_confirmation = request.form.get('password_confirmation')
     role = request.form.get('role')
     shift = request.form.get('shift')
     photo = request.form.get('photo') or None
-    
+
     payload = {
-        "name": name,
-        "email": email,
-        "role": role,
-        "shift": shift,
-        "photo": photo
+        key: value
+        for key, value in {
+            "name": name,
+            "email": email,
+            "role": role,
+            "shift": shift,
+            "photo": photo,
+        }.items()
+        if value is not None
     }
     if password:
+        if password != password_confirmation:
+            flash("La confirmación de la contraseña no coincide.", 'error')
+            return redirect(url_for('personal'))
         payload["password"] = password
-        
+        payload["password_confirmation"] = password_confirmation
+    elif password_confirmation:
+        flash("Escribe la nueva contraseña antes de confirmarla.", 'error')
+        return redirect(url_for('personal'))
+
     try:
         resp = requests.put(f"{API_URL}/colaboradores/{id}", json=payload, headers=headers)
         if resp.status_code == 200:
-            flash(f" Colaborador '{name}' actualizado exitosamente.", 'success')
+            flash("Colaborador actualizado exitosamente.", 'success')
         else:
             flash(f"Error al actualizar colaborador: {resp.json().get('detail', 'Error desconocido')}", 'error')
     except requests.exceptions.RequestException as e:
@@ -210,7 +324,11 @@ def eliminar_colaborador(id):
         if resp.status_code == 200:
             flash(" Colaborador eliminado exitosamente.", 'success')
         else:
-            flash("Error al eliminar el colaborador.", 'error')
+            try:
+                detail = resp.json().get('detail', 'No se pudo eliminar el colaborador.')
+            except ValueError:
+                detail = 'No se pudo eliminar el colaborador.'
+            flash(detail, 'error')
     except requests.exceptions.RequestException as e:
         flash("Error de conexión con el servidor.", 'error')
         
@@ -352,7 +470,7 @@ def mesas():
 def crear_mesa():
     headers = {"Authorization": f"Bearer {session['token']}"}
     number = int(request.form.get('number', 0))
-    status = request.form.get('status', 'Libre')
+    status = request.form.get('status', 'available')
     
     try:
         payload = {"number": number, "status": status}
@@ -405,10 +523,10 @@ def estadisticas():
     
     kpis = {}
     historial = []
+    start_date = request.args.get('start_date')
+    end_date = request.args.get('end_date')
     
     try:
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
         params = {}
         if start_date: params['start_date'] = start_date
         if end_date: params['end_date'] = end_date
@@ -479,6 +597,8 @@ def graficas_data():
     
     financiero = {}
     productos = []
+    effective_period = periodo
+    used_fallback = False
     
     try:
         fin_resp = requests.get(f"{API_URL}/estadisticas/reporte-financiero", headers=headers, params=params)
@@ -488,13 +608,68 @@ def graficas_data():
         prod_resp = requests.get(f"{API_URL}/estadisticas/reporte-productos", headers=headers, params=params)
         if prod_resp.status_code == 200:
             productos = prod_resp.json()
+
+        # Si el mes acaba de iniciar y aún no hay ventas, mostrar el último
+        # periodo útil en lugar de dejar las gráficas vacías.
+        if periodo == 'ESTEMES' and not productos and float(financiero.get('ventas_brutas', 0) or 0) == 0:
+            fallback_params = {'periodo': 'ULTIMOSTRINTA'}
+            fallback_fin = requests.get(f"{API_URL}/estadisticas/reporte-financiero", headers=headers, params=fallback_params, timeout=API_TIMEOUT)
+            fallback_prod = requests.get(f"{API_URL}/estadisticas/reporte-productos", headers=headers, params=fallback_params, timeout=API_TIMEOUT)
+            if fallback_fin.status_code == 200 and fallback_prod.status_code == 200 and fallback_prod.json():
+                financiero = fallback_fin.json()
+                productos = fallback_prod.json()
+                effective_period = 'ULTIMOSTRINTA'
+                used_fallback = True
     except Exception as e:
         print(f"Error fetching graficas data: {e}")
         
     return jsonify({
         "financiero": financiero,
-        "productos": productos
+        "productos": productos,
+        "meta": {
+            "requested_period": periodo,
+            "effective_period": effective_period,
+            "effective_label": "Últimos 30 días" if effective_period == "ULTIMOSTRINTA" else "Este mes",
+            "used_fallback": used_fallback
+        }
     })
 
+@app.route('/api/reportes/<path:resource>')
+@login_required
+def api_report(resource):
+    allowed = (
+        re.fullmatch(r"(historial|kpis|graficas|productos)/(pdf|excel)", resource)
+        or re.fullmatch(r"pedidos/\d+/(detalles|ticket/pdf)", resource)
+    )
+    if not allowed:
+        abort(404)
+
+    headers = {"Authorization": f"Bearer {session['token']}"}
+    try:
+        upstream = requests.get(
+            f"{API_URL}/estadisticas/{resource}",
+            headers=headers,
+            params=dict(request.args.items()),
+            timeout=(4, 60),
+        )
+    except requests.exceptions.RequestException:
+        return jsonify({"detail": "No se pudo conectar con la API"}), 503
+
+    if upstream.status_code == 401:
+        session.clear()
+
+    response_headers = {}
+    disposition = upstream.headers.get("Content-Disposition")
+    if disposition:
+        response_headers["Content-Disposition"] = disposition
+
+    return Response(
+        upstream.content,
+        status=upstream.status_code,
+        content_type=upstream.headers.get("Content-Type", "application/octet-stream"),
+        headers=response_headers,
+    )
+
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(debug=debug, host='0.0.0.0', port=5000)

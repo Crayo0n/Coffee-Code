@@ -9,10 +9,22 @@ import Barcode from '@kichiyaki/react-native-barcode-generator';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { logoBase64 } from '../../constants/logoBase64';
+import { getApiErrorMessage } from '../../utils/apiError';
+
+const asNumber = (value) => Number(value || 0);
+const formatMoney = (value) => asNumber(value).toFixed(2);
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#039;');
 
 export default function TicketScreen() {
   const [venta, setVenta] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [generating, setGenerating] = useState(false);
   
   const navigation = useNavigation();
   const route = useRoute();
@@ -22,33 +34,47 @@ export default function TicketScreen() {
     const fetchVentaDetails = async () => {
       try {
         const data = await ventasService.getTicketDetails(ventaId);
+        if (data?.error) throw new Error(data.error);
         setVenta(data);
       } catch (error) {
-        console.error(error);
+        setError(getApiErrorMessage(error, error?.message || 'No se pudo cargar el ticket.'));
       } finally {
         setLoading(false);
       }
     };
-    if (ventaId) fetchVentaDetails();
+    if (ventaId) {
+      fetchVentaDetails();
+    } else {
+      setError('No se recibió el identificador del pedido.');
+      setLoading(false);
+    }
   }, [ventaId]);
 
   if (loading) {
     return <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}><ActivityIndicator size="large" color={colors.coffee} /></View>;
   }
 
-  if (!venta) return null;
+  if (!venta) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.errorState}>
+          <Ionicons name="receipt-outline" size={48} color={colors.coffee} />
+          <Text style={styles.errorTitle}>Ticket no disponible</Text>
+          <Text style={styles.errorMessage}>{error}</Text>
+          <TouchableOpacity style={styles.errorButton} onPress={() => navigation.goBack()}>
+            <Text style={styles.errorButtonText}>Volver</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
-  const handlePrint = async () => {
-    try {
-      const logoSrc = logoBase64;
-
-      const htmlContent = `
+  const buildTicketHtml = () => `
         <!DOCTYPE html>
         <html>
           <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <link href="https://fonts.googleapis.com/css2?family=Libre+Barcode+39+Text&display=swap" rel="stylesheet">
             <style>
               @page { margin: 0; }
               body { 
@@ -105,41 +131,34 @@ export default function TicketScreen() {
               }
               .footer { text-align: center; margin-top: 30px; }
               .thank-you { font-style: italic; font-size: 14px; margin-bottom: 20px; }
-              .barcode { 
-                font-family: 'Libre Barcode 39 Text', cursive; 
-                font-size: 48px; 
-                margin-top: 20px;
-                display: block;
-                text-align: center;
-              }
             </style>
           </head>
           <body>
             <div class="ticket">
               <div class="header">
-                <img src="${logoSrc}" class="logo-img" />
+                <img src="${logoBase64}" class="logo-img" />
                 <h1>COFFEE CODE</h1>
                 <div class="info">Ticket de Venta</div>
-                <div class="info">ID: ${venta.id_venta.toString().padStart(3, '0')} | Fecha: ${venta.fecha}</div>
+                <div class="info">Folio: ${escapeHtml(venta.id_venta.toString().padStart(3, '0'))} | ${escapeHtml(venta.fecha)} ${escapeHtml(venta.hora || '')}</div>
               </div>
               
               <div class="divider"></div>
               
               <div class="row">
                 <span class="label">Mesero</span>
-                <span class="value">${venta.mesero?.nombre || venta.mesero || 'General'}</span>
+                <span class="value">${escapeHtml(venta.mesero?.nombre || venta.mesero || 'General')}</span>
               </div>
               <div class="row">
                 <span class="label">Método de Pago</span>
-                <span class="value">${venta.metodo_pago || 'Efectivo'}</span>
+                <span class="value">${escapeHtml(venta.metodo_pago || 'Efectivo')}</span>
               </div>
               
               <div class="divider"></div>
               
               ${venta.items.map(d => `
                 <div class="row item-row">
-                  <span class="label item-name">${d.cantidad}x ${d.nombre || 'Producto'}</span>
-                  <span class="value">$${(d.importe || 0).toFixed(2)}</span>
+                  <span class="label item-name">${escapeHtml(d.cantidad)}x ${escapeHtml(d.nombre || 'Producto')}</span>
+                  <span class="value">$${formatMoney(d.importe)}</span>
                 </div>
               `).join('')}
               
@@ -148,15 +167,15 @@ export default function TicketScreen() {
               <div class="amounts">
                 <div class="row">
                   <span class="label">Subtotal</span>
-                  <span class="value">$${(venta.subtotal || 0).toFixed(2)}</span>
+                  <span class="value">$${formatMoney(venta.subtotal)}</span>
                 </div>
                 <div class="row">
                   <span class="label">Propina</span>
-                  <span class="value">$${(venta.propina || 0).toFixed(2)}</span>
+                  <span class="value">$${formatMoney(venta.propina)}</span>
                 </div>
                 <div class="row total-row">
                   <span>TOTAL</span>
-                  <span>$${(venta.total || 0).toFixed(2)}</span>
+                  <span>$${formatMoney(venta.total)}</span>
                 </div>
               </div>
               
@@ -164,24 +183,47 @@ export default function TicketScreen() {
               
               <div class="footer">
                 <div class="thank-you">¡Gracias por tu visita!</div>
-                <div class="barcode">*${venta.id_venta.toString().padStart(4, '0')}*</div>
+                <div style="font-size: 12px; letter-spacing: 3px; font-weight: 700;">FOLIO ${escapeHtml(venta.id_venta.toString().padStart(4, '0'))}</div>
               </div>
             </div>
           </body>
         </html>
       `;
 
-      const { uri } = await Print.printToFileAsync({ html: htmlContent });
-      
+  const handlePrint = async () => {
+    setGenerating(true);
+    try {
+      await Print.printAsync({ html: buildTicketHtml() });
+    } catch (error) {
+      Alert.alert('No se pudo imprimir', 'La ventana de impresión no pudo abrirse.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSharePdf = async () => {
+    setGenerating(true);
+    try {
+      const height = Math.max(720, 540 + (venta.items?.length || 0) * 42);
+      const { uri } = await Print.printToFileAsync({
+        html: buildTicketHtml(),
+        width: 288,
+        height,
+      });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(uri);
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          UTI: 'com.adobe.pdf',
+          dialogTitle: 'Compartir ticket Coffee Code',
+        });
       } else {
-        Alert.alert('Éxito', 'El ticket fue generado exitosamente en PDF.');
+        Alert.alert('PDF generado', 'El dispositivo no permite compartir archivos desde esta pantalla.');
       }
     } catch (error) {
-      console.error(error);
-      Alert.alert('Error', 'No se pudo generar el recibo.');
+      Alert.alert('No se pudo generar el PDF', getApiErrorMessage(error, 'Intenta nuevamente.'));
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -224,7 +266,7 @@ export default function TicketScreen() {
             {venta.items.map((detalle, idx) => (
               <View key={idx} style={styles.row}>
                 <Text style={styles.label}>{detalle.cantidad}x {detalle.nombre || 'Producto'}</Text>
-                <Text style={styles.value}>${(detalle.importe || 0).toFixed(2)}</Text>
+                <Text style={styles.value}>${formatMoney(detalle.importe)}</Text>
               </View>
             ))}
           </View>
@@ -234,15 +276,15 @@ export default function TicketScreen() {
           <View style={styles.amounts}>
             <View style={[styles.row, { marginBottom: 4 }]}>
               <Text style={styles.label}>Subtotal</Text>
-              <Text style={styles.value}>${(venta.subtotal || 0).toFixed(2)}</Text>
+              <Text style={styles.value}>${formatMoney(venta.subtotal)}</Text>
             </View>
             <View style={[styles.row, { marginBottom: 12 }]}>
               <Text style={styles.label}>Propina</Text>
-              <Text style={styles.value}>${(venta.propina || 0).toFixed(2)}</Text>
+              <Text style={styles.value}>${formatMoney(venta.propina)}</Text>
             </View>
             <View style={styles.row}>
               <Text style={styles.totalLabel}>TOTAL</Text>
-              <Text style={styles.totalValue}>${venta.total.toFixed(2)}</Text>
+              <Text style={styles.totalValue}>${formatMoney(venta.total)}</Text>
             </View>
           </View>
           
@@ -271,10 +313,20 @@ export default function TicketScreen() {
           </View>
         </View>
 
-        <TouchableOpacity style={styles.printBtn} onPress={handlePrint}>
-          <Ionicons name="print" size={20} color={colors.white} style={{ marginRight: 8 }} />
-          <Text style={styles.printBtnText}>Imprimir Recibo</Text>
-        </TouchableOpacity>
+        <View style={styles.actions}>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={handleSharePdf} disabled={generating}>
+            <Ionicons name="share-outline" size={20} color={colors.coffee} />
+            <Text style={styles.secondaryBtnText}>Compartir PDF</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.printBtn} onPress={handlePrint} disabled={generating}>
+            {generating ? <ActivityIndicator color={colors.white} /> : (
+              <>
+                <Ionicons name="print" size={20} color={colors.white} />
+                <Text style={styles.printBtnText}>Imprimir</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -329,8 +381,28 @@ const styles = StyleSheet.create({
   },
   printBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    backgroundColor: colors.coffee, width: '100%', paddingVertical: 16, borderRadius: 16, marginTop: 40,
+    backgroundColor: colors.coffee, flex: 1, paddingVertical: 16, borderRadius: 16,
+    gap: 8,
     shadowColor: colors.coffee, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 12, elevation: 4,
   },
-  printBtnText: { color: colors.white, fontSize: 16, fontWeight: 'bold' }
+  printBtnText: { color: colors.white, fontSize: 15, fontWeight: 'bold' },
+  actions: { width: '100%', flexDirection: 'row', gap: 10, marginTop: 40 },
+  secondaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 16,
+    borderRadius: 16,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  secondaryBtnText: { color: colors.coffee, fontSize: 14, fontWeight: '800' },
+  errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
+  errorTitle: { marginTop: 14, color: colors.dark, fontSize: 20, fontWeight: '900' },
+  errorMessage: { marginTop: 8, color: colors.darkMuted, textAlign: 'center', lineHeight: 20 },
+  errorButton: { marginTop: 20, backgroundColor: colors.coffee, paddingHorizontal: 24, paddingVertical: 13, borderRadius: 14 },
+  errorButtonText: { color: colors.white, fontWeight: '800' }
 });

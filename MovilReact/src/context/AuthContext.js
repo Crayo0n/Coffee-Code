@@ -3,6 +3,11 @@ import * as SecureStore from 'expo-secure-store';
 
 export const AuthContext = createContext();
 
+const normalizeUser = (user) => ({
+  ...user,
+  rol: String(user?.rol || user?.role || '').trim().toLowerCase(),
+});
+
 export const AuthProvider = ({ children }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [userToken, setUserToken] = useState(null);
@@ -11,17 +16,19 @@ export const AuthProvider = ({ children }) => {
   const login = async (token, user) => {
     setIsLoading(true);
     try {
-      setUserToken(token);
-      setUserInfo(user);
+      const normalizedUser = normalizeUser(user);
       await SecureStore.setItemAsync('userToken', token);
-      await SecureStore.setItemAsync('userInfo', JSON.stringify(user));
+      await SecureStore.setItemAsync('userInfo', JSON.stringify(normalizedUser));
+      setUserToken(token);
+      setUserInfo(normalizedUser);
+      await new Promise((resolve) => setTimeout(resolve, 900));
     } catch (e) {
-      console.log('Error setting auth data', e);
-    }
-    // Retardo intencional de 3 segundos para mostrar la animación de Splash (Ej. "MESERO", "CAJA")
-    setTimeout(() => {
+      setUserToken(null);
+      setUserInfo(null);
+      throw e;
+    } finally {
       setIsLoading(false);
-    }, 3000);
+    }
   };
 
   const logout = async () => {
@@ -34,30 +41,42 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {
       console.log('Error clearing auth data', e);
     }
-    setIsLoading(false);
+    finally {
+      setIsLoading(false);
+    }
   };
 
-  const isLoggedIn = async () => {
+  const updateUser = async (changes) => {
+    const normalizedUser = normalizeUser({ ...userInfo, ...changes });
+    setUserInfo(normalizedUser);
+    await SecureStore.setItemAsync('userInfo', JSON.stringify(normalizedUser));
+  };
+
+  const restoreSession = async () => {
+    setIsLoading(true);
     try {
-      setIsLoading(true);
-      let token = await SecureStore.getItemAsync('userToken');
-      let user = await SecureStore.getItemAsync('userInfo');
+      const token = await SecureStore.getItemAsync('userToken');
+      const user = await SecureStore.getItemAsync('userInfo');
       if (token && user) {
         setUserToken(token);
-        setUserInfo(JSON.parse(user));
+        setUserInfo(normalizeUser(JSON.parse(user)));
       }
     } catch (e) {
-      console.log(`isLogged in error ${e}`);
+      await SecureStore.deleteItemAsync('userToken');
+      await SecureStore.deleteItemAsync('userInfo');
+      setUserToken(null);
+      setUserInfo(null);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   useEffect(() => {
-    isLoggedIn();
+    restoreSession();
   }, []);
 
   return (
-    <AuthContext.Provider value={{ login, logout, isLoading, userToken, userInfo }}>
+    <AuthContext.Provider value={{ login, logout, updateUser, isLoading, userToken, userInfo }}>
       {children}
     </AuthContext.Provider>
   );

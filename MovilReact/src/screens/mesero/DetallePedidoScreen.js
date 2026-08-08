@@ -6,6 +6,7 @@ import { colors } from '../../theme/colors';
 import { pedidosService } from '../../services/pedidosService';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import CustomAlert from '../../components/Alert';
+import { calculateOrderTotal, getItemQuantity, getProductPrice, getTableNumber } from '../../utils/orders';
 
 export default function DetallePedidoScreen() {
   const [pedido, setPedido] = useState(null);
@@ -109,7 +110,7 @@ export default function DetallePedidoScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 16 }}>
           <Text style={styles.title}>Resumen Pedido</Text>
-          <Text style={styles.subtitle}>Mesa {pedido.mesa_id}</Text>
+          <Text style={styles.subtitle}>Mesa {getTableNumber(pedido)}</Text>
         </View>
         {getStatusBadge(pedido.status)}
       </View>
@@ -124,17 +125,17 @@ export default function DetallePedidoScreen() {
         renderItem={({ item }) => (
           <View style={styles.itemRow}>
             <View style={styles.itemQtyBadge}>
-              <Text style={styles.itemQtyText}>{item.quantity || item.cantidad}x</Text>
+              <Text style={styles.itemQtyText}>{getItemQuantity(item)}x</Text>
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.itemName}>{item.producto?.nombre || item.producto?.name || 'Producto'}</Text>
               {item.notas ? <Text style={styles.itemNotes}>{item.notas}</Text> : null}
             </View>
-            <Text style={styles.itemPrice}>${((item.producto?.price || item.producto?.precio || 0) * (item.quantity || item.cantidad || 0)).toFixed(2)}</Text>
+            <Text style={styles.itemPrice}>${(getProductPrice(item) * getItemQuantity(item)).toFixed(2)}</Text>
           </View>
         )}
         ListFooterComponent={() => {
-          const total = pedido.detalles.reduce((sum, item) => sum + ((item.producto?.price || item.producto?.precio || 0) * (item.quantity || item.cantidad || 0)), 0);
+          const total = calculateOrderTotal(pedido);
           return (
           <View style={styles.totalsContainer}>
             <View style={styles.totalRow}>

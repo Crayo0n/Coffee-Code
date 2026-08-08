@@ -7,7 +7,7 @@ export const ventasService = {
   },
 
   getVentas: async () => {
-    const response = await client.get('/api/ventas/');
+    const response = await client.get('/api/ventas');
     return response.data;
   },
 

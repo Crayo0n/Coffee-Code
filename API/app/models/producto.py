@@ -11,7 +11,7 @@ class Producto(Base):
     category_id = Column(Integer, ForeignKey("categorias.id"), nullable=False)
     status_id = Column(Integer, ForeignKey("estados_productos.id"), nullable=False)
     stock = Column(Integer, default=50)
-    photo = Column(Text, nullable=False)
+    photo = Column(Text, nullable=True)
     description = Column(String(255), nullable=True)
 
     categoria = relationship("Categoria", back_populates="productos")

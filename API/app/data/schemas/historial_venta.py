@@ -1,12 +1,13 @@
-from pydantic import BaseModel
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
 from decimal import Decimal
 from datetime import date, time
-from typing import Optional
 
 class HistorialVentaBase(BaseModel):
     order_id: int
-    payment_method: str
-    tips: Optional[Decimal] = Decimal("0.00")
+    payment_method: Literal["EFECTIVO", "TARJETA", "TRANSFERENCIA"]
+    tips: Optional[Decimal] = Field(default=Decimal("0.00"), ge=0)
 
 class HistorialVentaCreate(HistorialVentaBase):
     pass

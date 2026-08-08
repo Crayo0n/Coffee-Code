@@ -42,9 +42,19 @@ def create_pedido(
     current_user: Colaborador = Depends(get_current_user)
 ):
     # 1. Validar que la mesa exista
-    mesa = db.query(Mesa).filter(Mesa.id == pedido_in.table_id).first()
+    mesa = db.query(Mesa).filter(Mesa.id == pedido_in.table_id).with_for_update().first()
     if not mesa:
         raise HTTPException(status_code=400, detail="La mesa seleccionada no existe")
+
+    active_order = db.query(Pedido).filter(
+        Pedido.table_id == pedido_in.table_id,
+        Pedido.status.notin_(["PAGADO", "CANCELADO"]),
+    ).first()
+    if active_order:
+        raise HTTPException(
+            status_code=409,
+            detail=f"La mesa ya tiene el pedido activo #{active_order.id}",
+        )
         
     # 2. Cambiar mesa a ocupada
     mesa.status = "busy"
@@ -78,9 +88,13 @@ def create_pedido(
         )
         db.add(detail)
         
-    db.commit()
-    db.refresh(new_order)
-    return new_order
+    try:
+        db.commit()
+        db.refresh(new_order)
+        return new_order
+    except Exception:
+        db.rollback()
+        raise
 
 @router.put("/{id}/status", response_model=PedidoResponse)
 def update_pedido_status(

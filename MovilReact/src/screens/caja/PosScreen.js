@@ -6,6 +6,8 @@ import { colors } from '../../theme/colors';
 import { pedidosService } from '../../services/pedidosService';
 import { ventasService } from '../../services/ventasService';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { calculateOrderTotal, getTableNumber } from '../../utils/orders';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 export default function PosScreen() {
   const [pedido, setPedido] = useState(null);
@@ -33,7 +35,7 @@ export default function PosScreen() {
     if (pedidoId) fetchPedido();
   }, [pedidoId]);
 
-  const calculatedTotal = pedido?.total ?? (pedido?.detalles ? pedido.detalles.reduce((sum, d) => sum + ((d.producto?.price || d.producto?.precio || 0) * (d.quantity || d.cantidad || 0)), 0) : 0);
+  const calculatedTotal = calculateOrderTotal(pedido);
 
   const handleProcessPayment = async () => {
     setIsProcessing(true);
@@ -47,10 +49,10 @@ export default function PosScreen() {
       });
       
       Alert.alert('Éxito', 'Cobro procesado correctamente');
-      navigation.navigate('Turno', { screen: 'Ticket', params: { id: response.ticket_id } });
+      navigation.navigate('Turno', { screen: 'Ticket', params: { id: response.order_id } });
       
     } catch (error) {
-      Alert.alert('Error', 'No se pudo procesar el cobro');
+      Alert.alert('No se pudo cobrar', getApiErrorMessage(error, 'Intenta nuevamente.'));
     } finally {
       setIsProcessing(false);
     }
@@ -73,7 +75,7 @@ export default function PosScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 16 }}>
           <Text style={styles.title}>Cobro</Text>
-          <Text style={styles.subtitle}>Ticket #{pedido.id.toString().padStart(3, '0')} {pedido.mesa_id ? `• Mesa ${pedido.mesa_id}` : ''}</Text>
+          <Text style={styles.subtitle}>Ticket #{pedido.id.toString().padStart(3, '0')} • Mesa {getTableNumber(pedido)}</Text>
         </View>
       </View>
 

@@ -6,30 +6,40 @@
   <title>{% block title %}Panel de Administración - Coffee-Code{% endblock %}</title>
   <meta name="description" content="Dashboard general de Coffee-Code para control administrativo, usuarios, roles y reportes estadísticos.">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/logo.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="shortcut icon" href="{{ url_for('favicon') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/logo.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='20260808-ui-7') }}">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   {% block head %}{% endblock %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='20260808-ui-11') }}">
 </head>
-<body>
+<body class="admin-body{% if request.cookies.get('sidebar_collapsed') == '1' %} sidebar-collapsed{% endif %}">
 
-  <div class="container">
+  <div class="container app-shell">
+    <div class="sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
     
     <!-- ==========================================
          TOP NAVBAR (BARRA DE NAVEGACIÓN SUPERIOR)
          ========================================== -->
-    <header class="navbar">
-      <div class="navbar-logo">
+    <aside class="navbar sidebar" id="appSidebar" aria-label="Navegación principal">
+      <div class="navbar-logo sidebar-brand">
         <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="Coffee-Code Logo" style="width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0; margin-right: 8px; background-color: var(--color-white); padding: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);">
         <div>
           <h2>Coffee-Code</h2>
           <span>Admin General</span>
         </div>
+        <button class="sidebar-close" id="sidebarClose" type="button" aria-label="Cerrar menú"><i class="fas fa-xmark"></i></button>
       </div>
 
-      <nav>
+      <button class="sidebar-collapse" id="sidebarCollapse" type="button" aria-label="Contraer menú" aria-pressed="false" title="Contraer o expandir menú">
+        <i class="fas fa-chevron-left"></i>
+      </button>
+
+      <nav class="sidebar-nav">
+        <span class="sidebar-nav-label">Navegación</span>
         <ul class="navbar-menu">
           <li class="navbar-menu-item {% if active_page == 'dashboard' %}active{% endif %}" data-tab="tab-inicio">
-            <a href="/dashboard">
+            <a href="/dashboard" data-label="Inicio" aria-label="Inicio">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
               </svg>
@@ -37,7 +47,7 @@
             </a>
           </li>
           <li class="navbar-menu-item {% if active_page == 'personal' %}active{% endif %}" data-tab="tab-personal">
-            <a href="/personal">
+            <a href="/personal" data-label="Personal" aria-label="Personal">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
               </svg>
@@ -45,7 +55,7 @@
             </a>
           </li>
           <li class="navbar-menu-item {% if active_page == 'estadisticas' %}active{% endif %}" data-tab="tab-estadisticas">
-            <a href="/estadisticas">
+            <a href="/estadisticas" data-label="Estadísticas" aria-label="Estadísticas">
               <span class="icon">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-pie-chart"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>
               </span>
@@ -53,7 +63,7 @@
             </a>
           </li>
           <li class="navbar-menu-item {% if active_page == 'inventario' %}active{% endif %}" data-tab="tab-inventario">
-            <a href="/inventario">
+            <a href="/inventario" data-label="Inventario" aria-label="Inventario">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
               </svg>
@@ -61,7 +71,7 @@
             </a>
           </li>
           <li class="navbar-menu-item {% if active_page == 'mesas' %}active{% endif %}" data-tab="tab-mesas">
-            <a href="/mesas">
+            <a href="/mesas" data-label="Mesas" aria-label="Mesas">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2z" />
               </svg>
@@ -71,19 +81,39 @@
         </ul>
       </nav>
 
-      <div class="navbar-actions">
+      <div class="navbar-actions sidebar-footer">
         <div class="navbar-profile" onclick="openMyProfileModal()" title="Ver y Configurar mi Perfil">
-          <div class="navbar-avatar" id="navbarProfileAvatar">{{ session['user']['initials'] }}</div>
+          <div class="navbar-avatar" id="navbarProfileAvatar">{% if session['user'].get('has_photo') or session['user'].get('photo') %}<img src="{{ url_for('profile_photo') }}" alt="Foto de perfil">{% else %}{{ session['user']['initials'] }}{% endif %}</div>
           <div class="navbar-profile-info">
             <h4 id="navbarProfileName">{{ session['user']['name'] }}</h4>
             <p id="navbarProfileRole">{{ session['user']['role'] }}</p>
           </div>
         </div>
         <button class="btn-navbar-logout" onclick="window.location.href='/logout'">
-          Cerrar Sesión
+          <i class="fas fa-arrow-right-from-bracket"></i><span>Cerrar sesión</span>
         </button>
       </div>
-    </header>
+    </aside>
+
+    <div class="app-workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Abrir menú" aria-controls="appSidebar" aria-expanded="false"><i class="fas fa-bars-staggered"></i></button>
+          <div class="topbar-context-icon" aria-hidden="true">
+            <i class="fas {% if active_page == 'dashboard' %}fa-chart-pie{% elif active_page == 'estadisticas' %}fa-chart-line{% elif active_page == 'personal' %}fa-user-group{% elif active_page == 'inventario' %}fa-boxes-stacked{% elif active_page == 'mesas' %}fa-chair{% else %}fa-mug-hot{% endif %}"></i>
+          </div>
+          <div class="topbar-title">
+            <span>Panel administrativo</span>
+            <strong>{% if active_page == 'dashboard' %}Resumen general{% elif active_page == 'estadisticas' %}Reportes y analítica{% elif active_page == 'personal' %}Gestión de personal{% elif active_page == 'inventario' %}Control de inventario{% elif active_page == 'mesas' %}Mapa de mesas{% else %}Coffee-Code{% endif %}</strong>
+            <small>{% if active_page == 'dashboard' %}Actividad y rendimiento del negocio{% elif active_page == 'estadisticas' %}Ventas, productos y exportaciones{% elif active_page == 'personal' %}Colaboradores, roles y turnos{% elif active_page == 'inventario' %}Productos, existencias y categorías{% elif active_page == 'mesas' %}Disponibilidad y operación del salón{% else %}Administración central{% endif %}</small>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="topbar-date"><i class="far fa-calendar"></i><span id="currentDateStr"></span></span>
+          <a class="topbar-report-link" href="/estadisticas" title="Abrir reportes"><i class="fas fa-arrow-trend-up"></i><span>Reportes</span></a>
+          <button class="topbar-avatar" id="topbarProfileAvatar" type="button" onclick="openMyProfileModal()" aria-label="Abrir perfil">{% if session['user'].get('has_photo') or session['user'].get('photo') %}<img src="{{ url_for('profile_photo') }}" alt="Foto de perfil">{% else %}{{ session['user']['initials'] }}{% endif %}</button>
+        </div>
+      </header>
 
     <!-- ==========================================
          ÁREA DE CONTENIDO PRINCIPAL
@@ -91,42 +121,49 @@
     <main class="main-content">
       {% block content %}{% endblock %}
     </main>
+    </div>
   </div>
 
   <!-- ==========================================
        MODAL: MI PERFIL (AUTOSERVICIO)
        ========================================== -->
   <div class="modal-overlay" id="myProfileModalOverlay" >
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 style="display: flex; align-items: center; gap: 8px;">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width="22" height="22" style="color: var(--color-primary);">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-          </svg>
-          <span>Configuración de Mi Perfil</span>
-        </h3>
-        <button class="btn-close-modal" onclick="closeMyProfileModal()">&times;</button>
+    <div class="modal-card profile-modal-card" role="dialog" aria-modal="true" aria-labelledby="myProfileModalTitle">
+      <div class="modal-header profile-modal-header">
+        <div class="profile-modal-heading">
+          <span class="profile-modal-heading-icon"><i class="fas fa-user-gear"></i></span>
+          <div>
+            <span class="profile-modal-eyebrow">Cuenta personal</span>
+            <h3 id="myProfileModalTitle">Configuración de mi perfil</h3>
+            <p>Actualiza tu imagen o administra tu acceso de forma independiente.</p>
+          </div>
+        </div>
+        <button class="btn-close-modal" type="button" onclick="closeMyProfileModal()" aria-label="Cerrar">&times;</button>
       </div>
-      <form id="myProfileForm" onsubmit="handleMyProfileSubmit(event)">
+      <form id="myProfileForm" novalidate onsubmit="handleMyProfileSubmit(event)">
         <div class="modal-body">
           
           <!-- Sección 1: Foto y Puesto -->
-          <div class="modal-section">
-            <div class="modal-section-title">Foto de Perfil y Puesto</div>
+          <section class="modal-section profile-identity-section">
+            <div class="profile-section-heading">
+              <span><i class="far fa-image"></i></span>
+              <div><strong>Foto de perfil</strong><small>Se mostrará en el panel y en tu sesión móvil.</small></div>
+            </div>
             
             <div class="photo-upload-container">
               <div class="photo-preview-circle" id="myProfilePhotoPreview">
                 <span id="myProfilePhotoPlaceholder">{{ session['user']['initials'] }}</span>
               </div>
               <div class="upload-btn-wrapper">
-                <label class="btn-upload" for="myProfilePhotoFile">Actualizar Foto</label>
-                <input type="file" id="myProfilePhotoFile" accept="image/*" onchange="previewMyProfilePhoto(event)">
-                <span class="upload-instructions">Tamaño recomendado: 1:1, max 2MB</span>
+                <label class="btn-upload profile-photo-button" for="myProfilePhotoFile"><i class="fas fa-cloud-arrow-up"></i><span>Elegir nueva foto</span></label>
+                <input type="file" id="myProfilePhotoFile" accept="image/png,image/jpeg,image/webp,image/gif" onchange="previewMyProfilePhoto(event)">
+                <span class="upload-instructions">Formato cuadrado recomendado · JPG, PNG, WebP o GIF · máximo 4 MB</span>
+                <span class="profile-photo-save-note"><i class="fas fa-circle-check"></i> Puedes guardar solo la foto; la contraseña es opcional.</span>
               </div>
               <input type="hidden" id="myProfilePhotoData">
             </div>
 
-            <div class="modal-info-pills">
+            <div class="modal-info-pills profile-account-grid">
               <div class="modal-info-pill-item">
                 <span>Colaborador:</span>
                 <strong id="myProfileNameLabel">{{ session['user']['name'] }}</strong>
@@ -144,32 +181,50 @@
                 <strong><span class="badge badge-turno-matutino" id="myProfileShiftBadge">{{ session['user']['shift'] }}</span></strong>
               </div>
             </div>
-          </div>
+          </section>
 
           <!-- Sección 2: Seguridad (Contraseña) -->
-          <div class="modal-section">
-            <div class="modal-section-title">Seguridad y Acceso</div>
-            
-            <div class="form-group">
-              <label for="myProfileCurrentPassword">Contraseña Actual</label>
-              <input type="password" id="myProfileCurrentPassword" placeholder="Ingresa tu contraseña actual" required>
-            </div>
-            
-            <div class="form-group">
-              <label for="myProfileNewPassword">Nueva Contraseña</label>
-              <input type="password" id="myProfileNewPassword" placeholder="Nueva contraseña (min 4 caracteres)" required>
-            </div>
+          <details class="profile-security-panel" id="myProfileSecurityPanel">
+            <summary>
+              <span class="profile-security-summary-icon"><i class="fas fa-shield-halved"></i></span>
+              <span class="profile-security-summary-copy"><strong>Seguridad y acceso</strong><small>Opcional · abre esta sección solo para cambiar tu contraseña</small></span>
+              <i class="fas fa-chevron-down profile-security-chevron" aria-hidden="true"></i>
+            </summary>
+            <div class="profile-security-content">
+              <div class="profile-security-notice"><i class="fas fa-lock"></i><span>Tu foto se puede actualizar sin escribir ninguna contraseña.</span></div>
 
-            <div class="form-group">
-              <label for="myProfileConfirmPassword">Confirmar Nueva Contraseña</label>
-              <input type="password" id="myProfileConfirmPassword" placeholder="Repite la nueva contraseña" required>
+              <div class="form-group">
+                <label for="myProfileCurrentPassword">Contraseña actual</label>
+                <div class="password-input-shell">
+                  <input type="password" id="myProfileCurrentPassword" autocomplete="current-password" placeholder="Escribe tu contraseña actual">
+                  <button type="button" class="password-visibility-button" onclick="togglePasswordVisibility('myProfileCurrentPassword', this)" aria-label="Mostrar contraseña" aria-pressed="false"><i class="far fa-eye"></i></button>
+                </div>
+              </div>
+
+              <div class="profile-password-grid">
+                <div class="form-group">
+                  <label for="myProfileNewPassword">Nueva contraseña</label>
+                  <div class="password-input-shell">
+                    <input type="password" id="myProfileNewPassword" autocomplete="new-password" placeholder="Mínimo 4 caracteres">
+                    <button type="button" class="password-visibility-button" onclick="togglePasswordVisibility('myProfileNewPassword', this)" aria-label="Mostrar contraseña" aria-pressed="false"><i class="far fa-eye"></i></button>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="myProfileConfirmPassword">Confirmar contraseña</label>
+                  <div class="password-input-shell">
+                    <input type="password" id="myProfileConfirmPassword" autocomplete="new-password" placeholder="Repite la nueva contraseña">
+                    <button type="button" class="password-visibility-button" onclick="togglePasswordVisibility('myProfileConfirmPassword', this)" aria-label="Mostrar contraseña" aria-pressed="false"><i class="far fa-eye"></i></button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
+          </details>
 
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="closeMyProfileModal()">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+          <button type="submit" class="btn btn-primary profile-save-button" id="myProfileSubmitButton"><i class="fas fa-floppy-disk"></i> Guardar cambios</button>
         </div>
       </form>
     </div>
@@ -209,7 +264,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   
-  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/dashboard.js', v='20260808-ui-11') }}"></script>
+  <script src="{{ url_for('static', filename='js/form-validation.js', v='20260808-ui-7') }}"></script>
 
   {# ---- Flash Messages de Flask ---- #}
   {% with messages = get_flashed_messages(with_categories=true) %}

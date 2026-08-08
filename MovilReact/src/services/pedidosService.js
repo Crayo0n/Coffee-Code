@@ -3,7 +3,7 @@ import client from '../api/client';
 export const pedidosService = {
   getPedidos: async (status = '') => {
     // If status is passed, add query param, else get all
-    const url = status ? `/api/pedidos/?status=${status}` : '/api/pedidos/';
+    const url = status ? `/api/pedidos?status=${encodeURIComponent(status)}` : '/api/pedidos';
     const response = await client.get(url);
     return response.data;
   },
@@ -14,7 +14,7 @@ export const pedidosService = {
   },
 
   createPedido: async (pedidoData) => {
-    const response = await client.post('/api/pedidos/', pedidoData);
+    const response = await client.post('/api/pedidos', pedidoData);
     return response.data;
   },
 

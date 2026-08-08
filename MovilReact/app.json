@@ -1,33 +1,62 @@
 {
   "expo": {
-    "name": "MovilReact",
-    "slug": "MovilReact",
+    "name": "Coffee-Code",
+    "slug": "coffecode",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/coffeecode-icon-1024.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/LOGOCOFFECODE.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#FCF7FB"
-    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vic45.coffeecode"
     },
     "android": {
+      "package": "com.vic45.coffeecode",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+        "backgroundColor": "#FCF7FB",
+        "foregroundImage": "./assets/coffeecode-adaptive-foreground-1024.png"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-secure-store",
-      "expo-asset"
-    ]
+      "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FCF7FB",
+          "image": "./assets/coffeecode-logo-1024.png",
+          "imageWidth": 180,
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Coffee-Code necesita acceso a tus fotos para actualizar tu imagen de perfil."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "39c45be8-672e-4e78-a5fe-1f90e6b9ef3d"
+      }
+    },
+    "owner": "vic45"
   }
 }

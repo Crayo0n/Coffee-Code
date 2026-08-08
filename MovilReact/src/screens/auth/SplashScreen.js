@@ -1,153 +1,84 @@
-import React, { useEffect, useRef, useContext } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Animated, Image, Easing } from 'react-native';
+import React, { useContext, useEffect, useRef } from 'react';
+import { ActivityIndicator, Animated, Image, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors } from '../../theme/colors';
+import { Ionicons } from '@expo/vector-icons';
 import { AuthContext } from '../../context/AuthContext';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { colors } from '../../theme/colors';
+
+const ROLE_COPY = {
+  mesero: ['MESERO', 'Preparando tu salón'],
+  cocina: ['COCINA', 'Sincronizando comandas'],
+  caja: ['CAJA', 'Preparando tu turno'],
+  administrador: ['ADMIN', 'Cargando Coffee Code'],
+  admin: ['ADMIN', 'Cargando Coffee Code'],
+};
 
 export default function SplashScreen() {
   const { userInfo } = useContext(AuthContext);
-  const logoScale = useRef(new Animated.Value(0)).current;
-  const logoOpacity = useRef(new Animated.Value(0)).current;
-  
-  // Animaciones continuas
-  const rotateAnim = useRef(new Animated.Value(0)).current;
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-  
-  // Determinar el título basado en el rol del usuario
-  let title = "COFFEE CODE";
-  let isRole = false;
-  if (userInfo?.rol) {
-    title = userInfo.rol.toUpperCase();
-    isRole = true;
-  }
-  
-  const letters = title.split('');
-  const letterAnims = useRef(letters.map(() => new Animated.Value(0))).current;
+  const entrance = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(0)).current;
+  const roleCopy = ROLE_COPY[userInfo?.rol] || ['COFFEE CODE', 'Gestión ágil, servicio memorable'];
 
   useEffect(() => {
-    // 1. Animación de entrada inicial (Logo Pop)
-    const logoAnim = Animated.parallel([
-      Animated.timing(logoOpacity, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-      Animated.spring(logoScale, {
-        toValue: 1,
-        friction: 5,
-        tension: 50,
-        useNativeDriver: true,
-      })
-    ]);
-
-    // 2. Animación de letras escalonada con salto (Bounce)
-    const textAnims = letters.map((_, index) => {
-      return Animated.spring(letterAnims[index], {
-        toValue: 1,
-        friction: 4,
-        tension: 80,
-        useNativeDriver: true,
-      });
+    const entranceAnimation = Animated.spring(entrance, {
+      toValue: 1,
+      damping: 14,
+      stiffness: 115,
+      mass: 0.8,
+      useNativeDriver: true,
     });
-
-    Animated.sequence([
-      Animated.delay(200),
-      logoAnim,
-      Animated.stagger(80, textAnims) 
-    ]).start();
-
-    // 3. Animaciones continuas de fondo (Rotación y Pulso)
-    Animated.loop(
-      Animated.timing(rotateAnim, {
-        toValue: 1,
-        duration: 10000, // Rotación muy suave y lenta
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    ).start();
-
-    Animated.loop(
+    const pulseAnimation = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.05, duration: 1500, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 1500, useNativeDriver: true }),
-      ])
-    ).start();
+        Animated.timing(pulse, { toValue: 1, duration: 1200, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 1200, useNativeDriver: true }),
+      ]),
+    );
 
-  }, [title]);
+    entranceAnimation.start();
+    pulseAnimation.start();
+    return () => {
+      entranceAnimation.stop();
+      pulseAnimation.stop();
+    };
+  }, [entrance, pulse]);
 
-  // Interpolaciones para rotación
-  const spin = rotateAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-  const spinReverse = rotateAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['360deg', '0deg'],
-  });
+  const logoScale = entrance.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+  const contentY = entrance.interpolate({ inputRange: [0, 1], outputRange: [22, 0] });
+  const haloScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.08] });
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Background Decorativo Animado */}
-      <Animated.View style={[styles.bgCircle, styles.circle1, { transform: [{ rotate: spin }] }]} />
-      <Animated.View style={[styles.bgCircle, styles.circle2, { transform: [{ rotate: spinReverse }] }]} />
-      
-      {/* Glow detrás del logo */}
-      <Animated.View style={[styles.glow, { opacity: logoOpacity, transform: [{ scale: pulseAnim }] }]} />
+      <View style={styles.topOrb} />
+      <View style={styles.bottomOrb} />
 
-      <Animated.View style={[
-        styles.logoWrapper, 
-        { 
-          opacity: logoOpacity, 
-          transform: [{ scale: logoScale }, { translateY: pulseAnim.interpolate({ inputRange: [1, 1.05], outputRange: [0, -5] }) }] 
-        }
-      ]}>
-        <View style={styles.logoContainer}>
-          <Image 
-            source={require('../../../assets/LOGOCOFFECODE.png')} 
-            style={styles.logo} 
-            resizeMode="contain"
-          />
+      <Animated.View style={[styles.halo, { transform: [{ scale: haloScale }] }]} />
+      <Animated.View
+        style={[
+          styles.content,
+          { opacity: entrance, transform: [{ translateY: contentY }, { scale: logoScale }] },
+        ]}
+      >
+        <View style={styles.logoCard}>
+          <View style={styles.logoInner}>
+            <Image
+              source={require('../../../assets/LOGOCOFFECODE.png')}
+              style={styles.logo}
+              resizeMode="contain"
+            />
+          </View>
+          <View style={styles.onlineBadge}>
+            <Ionicons name="sparkles" size={15} color={colors.white} />
+          </View>
         </View>
-        
-        {/* Destellos Premium */}
-        <Animated.View style={[styles.sparkle, { top: -10, right: -10, transform: [{ scale: pulseAnim }] }]}>
-          <MaterialCommunityIcons name="star-four-points" size={24} color={colors.coffee} />
-        </Animated.View>
-        <Animated.View style={[styles.sparkle, { bottom: 10, left: -20, transform: [{ scale: pulseAnim }] }]}>
-          <MaterialCommunityIcons name="star-four-points-outline" size={16} color={colors.coffee} />
-        </Animated.View>
-      </Animated.View>
-      
-      <View style={styles.titleContainer}>
-        {letters.map((char, index) => {
-          // Bote desde abajo hacia arriba
-          const translateY = letterAnims[index].interpolate({
-            inputRange: [0, 1],
-            outputRange: [40, 0]
-          });
-          
-          return (
-            <Animated.Text 
-              key={`${char}-${index}`} 
-              style={[
-                styles.titleChar, 
-                isRole && styles.roleChar,
-                { 
-                  opacity: letterAnims[index],
-                  transform: [{ translateY }]
-                }
-              ]}
-            >
-              {char === ' ' ? ' ' : char}
-            </Animated.Text>
-          );
-        })}
-      </View>
 
-      <Animated.View style={[styles.loaderContainer, { opacity: logoOpacity }]}>
-        <ActivityIndicator size="large" color={colors.coffee} />
-        <Text style={styles.loaderText}>Cargando sistema...</Text>
+        <Text style={styles.eyebrow}>OPERACIÓN EN TIEMPO REAL</Text>
+        <Text style={styles.title}>{roleCopy[0]}</Text>
+        <Text style={styles.subtitle}>{roleCopy[1]}</Text>
+      </Animated.View>
+
+      <Animated.View style={[styles.loader, { opacity: entrance }]}>
+        <ActivityIndicator color={colors.coffee} />
+        <Text style={styles.loaderText}>Conectando con tu cafetería</Text>
       </Animated.View>
     </SafeAreaView>
   );
@@ -156,101 +87,107 @@ export default function SplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FCF7FB', // Un fondo ultra claro y limpio
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
+    backgroundColor: colors.light,
   },
-  // Elementos de fondo
-  bgCircle: {
+  topOrb: {
     position: 'absolute',
-    borderRadius: 500,
-    borderWidth: 2,
-    borderColor: 'rgba(110, 80, 85, 0.05)',
+    top: -180,
+    right: -150,
+    width: 360,
+    height: 360,
+    borderRadius: 180,
+    backgroundColor: colors.mintLight,
   },
-  circle1: {
-    width: 600,
-    height: 600,
-    borderStyle: 'dashed',
-    top: -150,
-    right: -200,
-    backgroundColor: 'rgba(235, 218, 203, 0.2)', // Tono latte sutil
-  },
-  circle2: {
-    width: 450,
-    height: 450,
-    bottom: -100,
-    left: -150,
-    backgroundColor: 'rgba(53, 39, 40, 0.03)',
-  },
-  glow: {
+  bottomOrb: {
     position: 'absolute',
-    width: 250,
-    height: 250,
-    borderRadius: 125,
-    backgroundColor: 'rgba(182, 126, 92, 0.15)', // Coffee glow
-    top: '35%',
-    shadowColor: colors.coffee,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.5,
-    shadowRadius: 50,
+    bottom: -160,
+    left: -120,
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    backgroundColor: 'rgba(211, 184, 149, 0.22)',
   },
-  logoWrapper: {
-    marginBottom: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
+  halo: {
+    position: 'absolute',
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: 'rgba(144, 105, 74, 0.10)',
   },
-  logoContainer: {
-    width: 170,
-    height: 170,
-    backgroundColor: colors.white,
-    borderRadius: 85,
-    justifyContent: 'center',
+  content: {
+    width: '100%',
+    paddingHorizontal: 28,
     alignItems: 'center',
+  },
+  logoCard: {
+    width: 164,
+    height: 164,
+    borderRadius: 52,
+    padding: 9,
+    backgroundColor: 'rgba(255,255,255,0.72)',
     shadowColor: colors.dark,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.15,
-    shadowRadius: 25,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.14,
+    shadowRadius: 26,
+    elevation: 10,
+  },
+  logoInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 44,
+    backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.8)',
+    borderColor: colors.border,
   },
-  logo: {
-    width: 105,
-    height: 105,
-  },
-  sparkle: {
+  logo: { width: 104, height: 104 },
+  onlineBadge: {
     position: 'absolute',
+    right: 0,
+    bottom: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.coffee,
+    borderWidth: 3,
+    borderColor: colors.light,
   },
-  titleContainer: {
-    flexDirection: 'row',
-    marginBottom: 60,
-    zIndex: 10,
+  eyebrow: {
+    marginTop: 34,
+    color: colors.coffee,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.8,
   },
-  titleChar: {
-    fontSize: 42,
+  title: {
+    marginTop: 8,
+    color: colors.dark,
+    fontSize: 36,
     fontWeight: '900',
-    color: colors.dark, // Color oscuro premium
-    letterSpacing: 4,
-    textShadowColor: 'rgba(0, 0, 0, 0.08)',
-    textShadowOffset: { width: 0, height: 4 },
-    textShadowRadius: 8,
+    letterSpacing: -1,
+    textAlign: 'center',
   },
-  roleChar: {
-    color: colors.coffee, // El rol aparece en color café
-    fontSize: 38,
+  subtitle: {
+    marginTop: 8,
+    color: colors.darkMuted,
+    fontSize: 15,
+    fontWeight: '500',
+    textAlign: 'center',
   },
-  loaderContainer: {
+  loader: {
     position: 'absolute',
-    bottom: 80,
+    bottom: 58,
     alignItems: 'center',
   },
   loaderText: {
-    marginTop: 12,
-    fontSize: 14,
+    marginTop: 10,
+    color: colors.darkMuted,
+    fontSize: 12,
     fontWeight: '600',
-    color: colors.darkLight,
-    letterSpacing: 1,
-  }
+  },
 });

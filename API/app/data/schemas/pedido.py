@@ -1,4 +1,6 @@
-from pydantic import BaseModel
+from datetime import datetime
+
+from pydantic import BaseModel, Field
 from typing import List, Optional
 from .mesa import MesaResponse
 from .colaborador import ColaboradorResponse
@@ -9,7 +11,7 @@ class PedidoBase(BaseModel):
     notes: Optional[str] = None
 
 class PedidoCreate(PedidoBase):
-    detalles: List[DetallePedidoCreate]
+    detalles: List[DetallePedidoCreate] = Field(min_length=1)
 
 class PedidoUpdateStatus(BaseModel):
     status: str
@@ -19,6 +21,7 @@ class PedidoResponse(BaseModel):
     table_id: int
     waiter_id: int
     status: str
+    created_at: datetime
     notes: Optional[str] = None
     mesa: Optional[MesaResponse] = None
     waiter: Optional[ColaboradorResponse] = None

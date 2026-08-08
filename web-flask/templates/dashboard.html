@@ -2,17 +2,23 @@
 
 {% block title %}Dashboard General - Coffee-Code{% endblock %}
 
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{% endblock %}
+
 {% block content %}
 <section id="tab-inicio" class="dashboard-tab-content active">
   <div class="header-panel">
     <div>
+      <span class="page-eyebrow"><i class="fas fa-wave-square"></i> Resumen en tiempo real</span>
       <h1>Dashboard General</h1>
-      <p>Monitorea las ventas del día, pedidos activos en mesas y alertas de suministros en cocina.</p>
+      <p>Monitorea ventas, operación, inventario y rendimiento desde un solo lugar.</p>
     </div>
+    <a href="/estadisticas" class="dashboard-primary-action"><i class="fas fa-chart-line"></i><span>Ver análisis completo</span></a>
   </div>
 
   <!-- Banda de Métricas Simplificada (Ventas y Pedidos Activos) -->
-  <div class="inicio-metrics-band" style="grid-template-columns: repeat(2, 1fr);">
+  <div class="inicio-metrics-band">
     <div class="metric-card">
       <div class="metric-icon-wrapper sales">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -36,6 +42,46 @@
         <h3 class="metric-value" id="metricsActiveOrders">{{ kpis['active_orders_count'] }} Pedidos</h3>
       </div>
     </div>
+
+    <div class="metric-card">
+      <div class="metric-icon-wrapper products">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+        </svg>
+      </div>
+      <div class="metric-info">
+        <span class="metric-label">Productos registrados</span>
+        <h3 class="metric-value">{{ kpis['total_products'] }}</h3>
+      </div>
+    </div>
+
+    <div class="metric-card">
+      <div class="metric-icon-wrapper collaborators">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+        </svg>
+      </div>
+      <div class="metric-info">
+        <span class="metric-label">Colaboradores</span>
+        <h3 class="metric-value">{{ kpis['total_users'] }}</h3>
+      </div>
+    </div>
+  </div>
+
+  <div class="dashboard-insights-grid">
+    <article class="insight-card insight-card-wide">
+      <div class="insight-card-header">
+        <div><span>Actividad de ventas</span><h2>Ventas cobradas y tickets emitidos</h2></div>
+        <span class="insight-period"><i class="far fa-calendar"></i> <span id="dashboardEffectivePeriod">Este mes</span></span>
+      </div>
+      <div class="insight-chart"><canvas id="dashboardFinancialChart" aria-label="Gráfica de ventas cobradas y tickets emitidos"></canvas></div>
+    </article>
+    <article class="insight-card">
+      <div class="insight-card-header">
+        <div><span>Mix de catálogo</span><h2>Productos más vendidos</h2></div>
+      </div>
+      <div class="insight-chart insight-chart-donut"><canvas id="dashboardProductsChart" aria-label="Gráfica de productos más vendidos"></canvas></div>
+    </article>
   </div>
 
   <div class="inicio-grid">
@@ -108,10 +154,10 @@
           <p style="color: var(--color-muted); text-align: center; margin-top: 10px;">No hay alertas pendientes</p>
         {% else %}
           {% for alerta in alertas %}
-          <div style="background-color: rgba(217, 83, 79, 0.1); border-left: 4px solid var(--color-danger); padding: 12px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center;">
+          <div class="kitchen-alert">
             <div>
-              <p style="margin: 0; font-weight: 600; color: var(--color-dark);">{{ alerta.message }}</p>
-              <small style="color: var(--color-muted);">{{ alerta.created_at|truncate(16, True, '') }}</small>
+              <p>{{ alerta.message }}</p>
+              <small>{{ alerta.created_at|truncate(16, True, '') }}</small>
             </div>
           </div>
           {% endfor %}
@@ -121,4 +167,68 @@
 
   </div>
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  if (typeof Chart === 'undefined') return;
+  Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
+  Chart.defaults.color = '#756a66';
+
+  try {
+    const response = await fetch('/api/graficas-data?periodo=ESTEMES');
+    if (!response.ok) throw new Error('No fue posible cargar los datos del dashboard');
+    const data = await response.json();
+    const weeks = data.financiero?.semanas || [];
+    const products = (data.productos || []).slice(0, 5);
+    const periodLabel = document.getElementById('dashboardEffectivePeriod');
+    if (periodLabel && data.meta?.effective_label) periodLabel.textContent = data.meta.effective_label;
+
+    const financialCanvas = document.getElementById('dashboardFinancialChart');
+    if (financialCanvas) {
+      const context = financialCanvas.getContext('2d');
+      const incomeGradient = context.createLinearGradient(0, 0, 0, 260);
+      incomeGradient.addColorStop(0, 'rgba(139, 101, 72, .34)');
+      incomeGradient.addColorStop(1, 'rgba(139, 101, 72, .02)');
+      new Chart(context, {
+        type: 'line',
+        data: {
+          labels: weeks.map(item => item.periodo),
+          datasets: [
+            { label: 'Ventas cobradas', data: weeks.map(item => Number(item.ventas_brutas || 0)), yAxisID: 'y', borderColor: '#8b6548', backgroundColor: incomeGradient, fill: true, tension: .38, borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 5 },
+            { label: 'Tickets emitidos', data: weeks.map(item => Number(item.tickets || 0)), yAxisID: 'y1', borderColor: '#3f7665', backgroundColor: 'transparent', tension: .38, borderWidth: 2.5, borderDash: [6, 5], pointRadius: 3 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 18 } }, tooltip: { callbacks: { label: item => item.dataset.yAxisID === 'y1' ? `${item.dataset.label}: ${Number(item.raw).toLocaleString('es-MX')}` : `${item.dataset.label}: $${Number(item.raw).toLocaleString('es-MX', {minimumFractionDigits: 2})}` } } },
+          scales: {
+            x: { grid: { display: false }, border: { display: false } },
+            y: { beginAtZero: true, position: 'left', border: { display: false }, grid: { color: 'rgba(53,39,40,.06)' }, ticks: { callback: value => '$' + Number(value).toLocaleString('es-MX') } },
+            y1: { beginAtZero: true, position: 'right', border: { display: false }, grid: { drawOnChartArea: false }, ticks: { precision: 0 } }
+          }
+        }
+      });
+    }
+
+    const productsCanvas = document.getElementById('dashboardProductsChart');
+    if (productsCanvas) {
+      const hasProducts = products.length > 0;
+      new Chart(productsCanvas, {
+        type: 'doughnut',
+        data: {
+          labels: hasProducts ? products.map(item => item.name) : ['Sin ventas todavía'],
+          datasets: [{ data: hasProducts ? products.map(item => Number(item.units_sold || 0)) : [1], backgroundColor: hasProducts ? ['#8b6548','#3f7665','#c58a32','#b18475','#abc2ba'] : ['#ece6e1'], borderColor: '#fff', borderWidth: 4, hoverOffset: 5 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 13, font: { size: 10 } } }, tooltip: { enabled: hasProducts } } }
+      });
+    }
+  } catch (error) {
+    console.error(error);
+  }
+});
+</script>
 {% endblock %}
