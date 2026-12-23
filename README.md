@@ -31,12 +31,12 @@ flowchart TB
         PG["PostgreSQL 15 — :5433 (host) / :5432 (red)"]
     end
 
-    AdminWeb -->|HTTP + Sesión HttpOnly| Flask
-    Flask -->|REST + Bearer JWT| API
-    WaiterApp -->|REST + Bearer JWT (SecureStore)| API
-    KitchenApp -->|REST + Bearer JWT (SecureStore)| API
-    CashierApp -->|REST + Bearer JWT (SecureStore)| API
-    API -->|SQLAlchemy + Transacciones ACID| PG
+    AdminWeb -->|"HTTP + Sesión HttpOnly"| Flask
+    Flask -->|"REST + Bearer JWT"| API
+    WaiterApp -->|"REST + Bearer JWT (SecureStore)"| API
+    KitchenApp -->|"REST + Bearer JWT (SecureStore)"| API
+    CashierApp -->|"REST + Bearer JWT (SecureStore)"| API
+    API -->|"SQLAlchemy + Transacciones ACID"| PG
 ```
 
 ## Flujo Operativo POS e Inventario
