@@ -55,10 +55,10 @@ def create_pedido(
             status_code=409,
             detail=f"La mesa ya tiene el pedido activo #{active_order.id}",
         )
-        
+
     # 2. Cambiar mesa a ocupada
     mesa.status = "busy"
-    
+
     # 3. Crear cabecera del pedido
     new_order = Pedido(
         table_id=pedido_in.table_id,
@@ -68,18 +68,18 @@ def create_pedido(
     )
     db.add(new_order)
     db.flush()
-    
+
     # 4. Crear detalles del pedido y descontar stock
     for item in pedido_in.detalles:
         prod = db.query(Producto).filter(Producto.id == item.product_id).first()
         if not prod:
             raise HTTPException(status_code=400, detail=f"El producto con ID {item.product_id} no existe")
-            
+
         if prod.stock < item.quantity:
             raise HTTPException(status_code=400, detail=f"Stock insuficiente para {prod.name}. Disponibles: {prod.stock}")
-            
+
         prod.stock -= item.quantity
-            
+
         detail = DetallePedido(
             order_id=new_order.id,
             product_id=item.product_id,
@@ -87,7 +87,7 @@ def create_pedido(
             status="PENDIENTE"
         )
         db.add(detail)
-        
+
     try:
         db.commit()
         db.refresh(new_order)
@@ -106,19 +106,25 @@ def update_pedido_status(
     pedido = db.query(Pedido).filter(Pedido.id == id).first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-        
+
+    if pedido.status in ["PAGADO", "CANCELADO"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"No se puede cambiar el estado de un pedido {pedido.status.lower()}",
+        )
+
     allowed_statuses = ["PENDIENTE", "PREPARANDO", "LISTO", "POR_COBRAR", "PAGADO", "CANCELADO"]
     status_upper = status_in.status.upper()
     if status_upper not in allowed_statuses:
         raise HTTPException(status_code=400, detail=f"Estado '{status_in.status}' no válido")
-        
+
     # Si el pedido se cancela, la mesa se libera y se regresa el stock
-    if status_upper == "CANCELADO" and pedido.status != "CANCELADO":
+    if status_upper == "CANCELADO":
         pedido.mesa.status = "available"
         for detail in pedido.detalles:
             if detail.producto:
                 detail.producto.stock += detail.quantity
-                
+
     pedido.status = status_upper
     db.commit()
     db.refresh(pedido)
@@ -134,7 +140,7 @@ def add_detalles_to_pedido(
     pedido = db.query(Pedido).filter(Pedido.id == id).first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    
+
     if pedido.status in ["POR_COBRAR", "PAGADO", "CANCELADO"]:
         raise HTTPException(status_code=400, detail="No se pueden agregar productos a un pedido cobrado o cancelado")
 
@@ -143,12 +149,12 @@ def add_detalles_to_pedido(
         prod = db.query(Producto).filter(Producto.id == item.product_id).first()
         if not prod:
             raise HTTPException(status_code=400, detail=f"Producto {item.product_id} no existe")
-            
+
         if prod.stock < item.quantity:
             raise HTTPException(status_code=400, detail=f"Stock insuficiente para {prod.name}. Disponibles: {prod.stock}")
-            
+
         prod.stock -= item.quantity
-            
+
         detail = DetallePedido(
             order_id=pedido.id,
             product_id=item.product_id,
@@ -157,7 +163,7 @@ def add_detalles_to_pedido(
         )
         db.add(detail)
         new_details.append(detail)
-        
+
     db.commit()
     for d in new_details:
         db.refresh(d)
@@ -174,7 +180,7 @@ def update_detalle_cantidad(
     detail = db.query(DetallePedido).filter(DetallePedido.id == detalle_id, DetallePedido.order_id == id).first()
     if not detail:
         raise HTTPException(status_code=404, detail="Detalle no encontrado en este pedido")
-        
+
     if detail.pedido.status in ["POR_COBRAR", "PAGADO", "CANCELADO"]:
         raise HTTPException(status_code=400, detail="No se puede modificar un pedido cobrado o cancelado")
 
@@ -185,7 +191,7 @@ def update_detalle_cantidad(
     diff = cantidad_in.quantity - detail.quantity
     if diff > 0 and detail.producto.stock < diff:
         raise HTTPException(status_code=400, detail=f"Stock insuficiente para incrementar. Disponibles: {detail.producto.stock}")
-        
+
     detail.producto.stock -= diff
     detail.quantity = cantidad_in.quantity
     db.commit()
@@ -202,8 +208,8 @@ def delete_detalle(
     detail = db.query(DetallePedido).filter(DetallePedido.id == detalle_id, DetallePedido.order_id == id).first()
     if not detail:
         raise HTTPException(status_code=404, detail="Detalle no encontrado en este pedido")
-        
-        
+
+
     if detail.pedido.status in ["POR_COBRAR", "PAGADO", "CANCELADO"]:
         raise HTTPException(status_code=400, detail="No se puede modificar un pedido cobrado o cancelado")
 
@@ -225,7 +231,7 @@ def update_detalle_status(
     detail = db.query(DetallePedido).filter(DetallePedido.id == detalle_id, DetallePedido.order_id == id).first()
     if not detail:
         raise HTTPException(status_code=404, detail="Detalle no encontrado en este pedido")
-        
+
     allowed_statuses = ["PENDIENTE", "PREPARANDO", "LISTO"]
     status_upper = status_in.status.upper()
     if status_upper not in allowed_statuses:

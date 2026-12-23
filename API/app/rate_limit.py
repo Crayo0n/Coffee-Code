@@ -69,6 +69,10 @@ class FailedAuthenticationRateLimiter:
             for key in self._keys(request, scope, identity):
                 self._attempts.pop(key, None)
 
+    def clear_all(self) -> None:
+        with self._lock:
+            self._attempts.clear()
+
 
 authentication_rate_limiter = FailedAuthenticationRateLimiter(
     max_attempts=5,

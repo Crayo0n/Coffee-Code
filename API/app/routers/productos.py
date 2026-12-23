@@ -13,7 +13,8 @@ from app.models.colaborador import Colaborador
 from app.data.schemas.categoria import CategoriaCreate, CategoriaResponse
 from app.data.schemas.estado_producto import EstadoProductoResponse
 from app.data.schemas.producto import ProductoCreate, ProductoUpdate, ProductoResponse
-from app.security import get_current_user
+from app.models.detalle_pedido import DetallePedido
+from app.security import require_roles
 
 router = APIRouter(tags=["Productos"])
 
@@ -52,12 +53,12 @@ def get_categorias(db: Session = Depends(get_db)):
 def create_categoria(
     cat_in: CategoriaCreate,
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user)
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR"))
 ):
     existing = db.query(Categoria).filter(Categoria.name == cat_in.name).first()
     if existing:
         raise HTTPException(status_code=400, detail="Esta categoría ya existe")
-        
+
     new_cat = Categoria(name=cat_in.name)
     db.add(new_cat)
     db.commit()
@@ -68,7 +69,7 @@ def create_categoria(
 def delete_categoria(
     id: int,
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user)
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR"))
 ):
     cat = db.query(Categoria).filter(Categoria.id == id).first()
     if not cat:
@@ -103,22 +104,22 @@ def get_productos(
 def create_producto(
     prod_in: ProductoCreate,
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user)
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR"))
 ):
     existing = db.query(Producto).filter(Producto.name == prod_in.name).first()
     if existing:
         raise HTTPException(status_code=400, detail="Ya existe un producto con este nombre")
 
     validate_product_photo(prod_in.photo)
-        
+
     cat = db.query(Categoria).filter(Categoria.id == prod_in.category_id).first()
     if not cat:
         raise HTTPException(status_code=400, detail="La categoría especificada no existe")
-        
+
     est = db.query(EstadoProducto).filter(EstadoProducto.id == prod_in.status_id).first()
     if not est:
         raise HTTPException(status_code=400, detail="El estado especificado no existe")
-        
+
     new_prod = Producto(
         name=prod_in.name,
         price=prod_in.price,
@@ -143,29 +144,29 @@ def update_producto(
     id: int,
     prod_in: ProductoUpdate,
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user)
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR"))
 ):
     prod = db.query(Producto).filter(Producto.id == id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
-        
+
     if prod_in.name and prod_in.name != prod.name:
         existing = db.query(Producto).filter(Producto.name == prod_in.name).first()
         if existing:
             raise HTTPException(status_code=400, detail="Ya existe otro producto con este nombre")
-            
+
     if prod_in.category_id:
         cat = db.query(Categoria).filter(Categoria.id == prod_in.category_id).first()
         if not cat:
             raise HTTPException(status_code=400, detail="La categoría especificada no existe")
         prod.category_id = prod_in.category_id
-        
+
     if prod_in.status_id:
         est = db.query(EstadoProducto).filter(EstadoProducto.id == prod_in.status_id).first()
         if not est:
             raise HTTPException(status_code=400, detail="El estado especificado no existe")
         prod.status_id = prod_in.status_id
-        
+
     if prod_in.name:
         prod.name = prod_in.name
     if prod_in.price is not None:
@@ -177,7 +178,7 @@ def update_producto(
         prod.photo = prod_in.photo
     if prod_in.description is not None:
         prod.description = prod_in.description
-        
+
     db.commit()
     db.refresh(prod)
     return prod
@@ -193,7 +194,7 @@ async def upload_producto_imagen(
     id: int,
     archivo: UploadFile = File(..., description="Imagen JPG, PNG, WebP o GIF, máximo 4 MB"),
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
 ):
     prod = db.query(Producto).filter(Producto.id == id).first()
     if not prod:
@@ -217,12 +218,18 @@ async def upload_producto_imagen(
 def delete_producto(
     id: int,
     db: Session = Depends(get_db),
-    current_user: Colaborador = Depends(get_current_user)
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR"))
 ):
     prod = db.query(Producto).filter(Producto.id == id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
-        
+
+    if db.query(DetallePedido).filter(DetallePedido.product_id == id).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede eliminar el producto porque tiene pedidos asociados",
+        )
+
     db.delete(prod)
     db.commit()
     return {"message": f"Producto {prod.name} eliminado con éxito"}

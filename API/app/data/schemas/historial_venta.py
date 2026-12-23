@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from decimal import Decimal
 from datetime import date, time
 
@@ -23,5 +23,4 @@ class HistorialVentaResponse(BaseModel):
     total_paid: Decimal
     payment_method: str
     cashier_email: str
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

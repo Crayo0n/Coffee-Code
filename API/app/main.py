@@ -143,7 +143,8 @@ async def lifespan(_: FastAPI):
     for attempt in range(1, 11):
         try:
             Base.metadata.create_all(bind=engine)
-            seed_database()
+            if settings.AUTO_SEED:
+                seed_database()
             last_error = None
             break
         except OperationalError as exc:
@@ -170,7 +171,7 @@ app = FastAPI(
 # Configurar middleware de CORS para permitir peticiones del Frontend Web y Móvil
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

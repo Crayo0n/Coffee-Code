@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from decimal import Decimal
 from typing import Optional
 from .categoria import CategoriaResponse
@@ -36,5 +36,4 @@ class ProductoResponse(ProductoBase):
     id: int
     categoria: Optional[CategoriaResponse] = None
     estado: Optional[EstadoProductoResponse] = None
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

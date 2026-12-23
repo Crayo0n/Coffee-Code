@@ -120,7 +120,7 @@ def change_my_password(
         raise HTTPException(status_code=400, detail="La contraseña actual es incorrecta")
     if len(passwords.new_password) < 4:
         raise HTTPException(status_code=400, detail="La nueva contraseña debe tener al menos 4 caracteres")
-        
+
     current_user.password = get_password_hash(passwords.new_password)
     db.commit()
     return {"message": "Contraseña actualizada con éxito"}
@@ -179,12 +179,12 @@ def update_colaborador(
             status_code=400,
             detail="La contraseña debe tener al menos 4 caracteres",
         )
-        
+
     if user_in.email and user_in.email != user.email:
         existing = db.query(Colaborador).filter(Colaborador.email == user_in.email).first()
         if existing:
             raise HTTPException(status_code=400, detail="El correo electrónico ya está registrado por otro colaborador")
-            
+
     if user_in.name:
         user.name = user_in.name
     if user_in.email:
@@ -200,7 +200,7 @@ def update_colaborador(
         user.photo = user_in.photo
     if user_in.password:
         user.password = get_password_hash(user_in.password)
-        
+
     db.commit()
     db.refresh(user)
     return user
@@ -219,7 +219,7 @@ def delete_colaborador(
         raise HTTPException(status_code=403, detail="La cuenta administradora principal está protegida y no puede eliminarse")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="No puedes eliminar tu propio usuario")
-        
+
     db.delete(user)
     db.commit()
     return {"message": f"Colaborador {user.name} eliminado con éxito"}

@@ -1,4 +1,3 @@
-from sqlalchemy.orm import Session
 from sqlalchemy import text
 from .database import SessionLocal, engine
 from .. import models, security
@@ -7,10 +6,11 @@ def seed_database():
     # Aplicar migraciones manuales en caso de bases de datos pre-existentes
     try:
         with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS stock INTEGER DEFAULT 50;"))
-            conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS description VARCHAR(255);"))
-            conn.execute(text("ALTER TABLE productos ALTER COLUMN photo DROP NOT NULL;"))
-            conn.execute(text("ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;"))
+            if engine.dialect.name == "postgresql":
+                conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS stock INTEGER DEFAULT 50;"))
+                conn.execute(text("ALTER TABLE productos ADD COLUMN IF NOT EXISTS description VARCHAR(255);"))
+                conn.execute(text("ALTER TABLE productos ALTER COLUMN photo DROP NOT NULL;"))
+                conn.execute(text("ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;"))
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_historial_ventas_order_id ON historial_ventas (order_id);"))
             conn.execute(text("UPDATE mesas SET status = 'available' WHERE LOWER(status) IN ('libre', 'disponible', 'available');"))
             conn.execute(text("UPDATE mesas SET status = 'busy' WHERE LOWER(status) IN ('ocupada', 'ocupado', 'busy');"))
@@ -74,10 +74,9 @@ def seed_database():
             bebida_caliente = db.query(models.Categoria).filter(models.Categoria.name == "BEBIDA_CALIENTE").first()
             bebida_fria = db.query(models.Categoria).filter(models.Categoria.name == "BEBIDA_FRIA").first()
             reposteria = db.query(models.Categoria).filter(models.Categoria.name == "REPOSTERIA").first()
-            
+
             disp = db.query(models.EstadoProducto).filter(models.EstadoProducto.name == "disponible").first()
-            nodisp = db.query(models.EstadoProducto).filter(models.EstadoProducto.name == "no_disponible").first()
-            
+
             productos_seed = [
                 {"name": "Espresso Intenso", "price": 40.00, "category_id": bebida_caliente.id, "status_id": disp.id, "photo": "espresso_intenso.png", "description": "Extracción doble"},
                 {"name": "Latte Vainilla", "price": 55.00, "category_id": bebida_caliente.id, "status_id": disp.id, "photo": "latte_vainilla.png", "description": "Con leche entera"},

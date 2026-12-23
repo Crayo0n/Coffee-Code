@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class RoleBase(BaseModel):
     name: str
@@ -8,5 +8,4 @@ class RoleCreate(RoleBase):
 
 class RoleResponse(RoleBase):
     id: int
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

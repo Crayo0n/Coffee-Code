@@ -17,7 +17,7 @@ def get_alertas(
 ):
     query = db.query(Alerta)
     if unread_only:
-        query = query.filter(Alerta.is_read == False)
+        query = query.filter(Alerta.is_read.is_(False))
     return query.order_by(Alerta.created_at.desc()).all()
 
 @router.post("", response_model=AlertaResponse, status_code=status.HTTP_201_CREATED)
@@ -41,7 +41,7 @@ def mark_alerta_read(
     alerta = db.query(Alerta).filter(Alerta.id == id).first()
     if not alerta:
         raise HTTPException(status_code=404, detail="Alerta no encontrada")
-    
+
     alerta.is_read = True
     db.commit()
     db.refresh(alerta)
