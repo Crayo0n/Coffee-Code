@@ -58,7 +58,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             raise credentials_exception
     except JWTError:
         raise credentials_exception
-        
+
     user = db.query(models.Colaborador).filter(models.Colaborador.email == email).first()
     if user is None:
         raise credentials_exception
@@ -68,3 +68,17 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             detail="Este colaborador se encuentra inactivo en el sistema"
         )
     return user
+
+
+def require_roles(*allowed_roles: str):
+    normalized = {role.upper() for role in allowed_roles}
+
+    def _checker(current_user: models.Colaborador = Depends(get_current_user)) -> models.Colaborador:
+        if (current_user.role or "").upper() not in normalized:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acceso no autorizado para tu rol actual",
+            )
+        return current_user
+
+    return _checker

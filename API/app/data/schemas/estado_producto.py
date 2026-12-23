@@ -1,9 +1,8 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class EstadoProductoBase(BaseModel):
     name: str
 
 class EstadoProductoResponse(EstadoProductoBase):
     id: int
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

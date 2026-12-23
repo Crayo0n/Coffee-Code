@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  api-quality:
+    name: FastAPI Lint & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: API
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            API/requirements.txt
+            API/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run Ruff linter
+        run: ruff check app tests
+
+      - name: Run Pytest suite
+        run: pytest -v
+
+  web-and-compose-smoke:
+    name: Flask Smoke & Docker Compose Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: web-flask/requirements.txt
+
+      - name: Install Flask dependencies
+        run: pip install -r web-flask/requirements.txt
+
+      - name: Flask smoke check (/login & /health)
+        env:
+          FLASK_SECRET_KEY: ci-smoke-secret
+          API_URL: http://127.0.0.1:19999/api
+        run: |
+          python - << 'EOF'
+          import sys
+          sys.path.insert(0, "web-flask")
+          from app import app
+          client = app.test_client()
+          r_login = client.get("/login")
+          assert r_login.status_code == 200, f"/login returned {r_login.status_code}"
+          r_health = client.get("/health")
+          assert r_health.status_code == 503, f"/health returned {r_health.status_code} (expected 503 degraded without API)"
+          print("Flask smoke checks passed!")
+          EOF
+
+      - name: Validate Docker Compose configuration
+        run: |
+          cp API/.env.template API/.env
+          docker compose config -q
+          rm -f API/.env

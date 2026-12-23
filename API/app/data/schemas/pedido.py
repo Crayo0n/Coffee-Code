@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import List, Optional
 from .mesa import MesaResponse
 from .colaborador import ColaboradorResponse
@@ -26,5 +26,4 @@ class PedidoResponse(BaseModel):
     mesa: Optional[MesaResponse] = None
     waiter: Optional[ColaboradorResponse] = None
     detalles: List[DetallePedidoResponse] = []
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

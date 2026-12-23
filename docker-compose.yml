@@ -9,7 +9,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U coffeecode -d coffeecode_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-coffeecode} -d $${POSTGRES_DB:-coffeecode_db}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -46,10 +46,12 @@ services:
       - "5000:5000"
     volumes:
       - ./web-flask:/app
+    env_file:
+      - ./API/.env
     environment:
       - API_URL=http://web:8000/api
-      - FLASK_DEBUG=0
-      - FLASK_SECRET_KEY=coffeecode-local-session-change-this
+      - FLASK_DEBUG=${FLASK_DEBUG:-0}
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-coffeecode-local-dev-secret}
     depends_on:
       web:
         condition: service_healthy

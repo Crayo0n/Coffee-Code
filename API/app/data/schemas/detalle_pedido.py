@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 from .producto import ProductoResponse
 
@@ -15,8 +15,7 @@ class DetallePedidoResponse(BaseModel):
     quantity: int
     status: str = "PENDIENTE"
     producto: Optional[ProductoResponse] = None
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class DetallePedidoUpdateQuantity(BaseModel):
     quantity: int = Field(gt=0)

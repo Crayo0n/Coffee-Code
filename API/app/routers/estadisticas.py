@@ -1,9 +1,17 @@
+from typing import Optional
+from fastapi import Query
+from fastapi.responses import FileResponse
+import os
+import tempfile
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib import colors
 import datetime
 from decimal import Decimal
-from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from starlette.background import BackgroundTask
-from sqlalchemy import extract, func, case, desc
+from sqlalchemy import extract, func, desc
 from sqlalchemy.orm import Session
 from app.data.database import get_db
 from app.models.historial_venta import HistorialVenta
@@ -13,6 +21,7 @@ from app.models.categoria import Categoria
 from app.models.colaborador import Colaborador
 from app.models.detalle_pedido import DetallePedido
 from app.data.schemas.dashboard import DashboardMetrics
+from app.security import get_current_user, require_roles
 from app.reporting import (
     bar_chart,
     kpi_cards,
@@ -38,15 +47,18 @@ def get_date_range(periodo: str):
 
 # --- ENDPOINT PARA KPIs DEL DASHBOARD ---
 @router.get("/dashboard-kpis", response_model=DashboardMetrics)
-def get_dashboard_kpis(db: Session = Depends(get_db)):
+def get_dashboard_kpis(
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     today = datetime.date.today()
     sales_sum = db.query(func.sum(HistorialVenta.total_paid)).filter(HistorialVenta.date == today).scalar()
     sales_today = Decimal(str(sales_sum)) if sales_sum else Decimal("0.00")
-    
-    active_orders_count = db.query(Pedido).filter(Pedido.status != "PAGADO").count()
+
+    active_orders_count = db.query(Pedido).filter(Pedido.status.notin_(["PAGADO", "CANCELADO"])).count()
     total_products = db.query(Producto).count()
     total_users = db.query(Colaborador).count()
-    
+
     return {
         "sales_today": sales_today,
         "active_orders_count": active_orders_count,
@@ -56,7 +68,11 @@ def get_dashboard_kpis(db: Session = Depends(get_db)):
 
 # --- ENDPOINT DE VENTAS Y ACTIVIDAD (SOLO DATOS REGISTRADOS) ---
 @router.get("/reporte-financiero")
-def get_reporte_financiero(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
+def get_reporte_financiero(
+    periodo: str = "ESTEMES",
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     start_date, end_date = get_date_range(periodo)
     sales = db.query(HistorialVenta).filter(
         HistorialVenta.date >= start_date,
@@ -123,7 +139,11 @@ def get_reporte_financiero(periodo: str = "ESTEMES", db: Session = Depends(get_d
     }
 # --- ENDPOINT PARA REPORTE DE POPULARIDAD DE CATÁLOGO ---
 @router.get("/reporte-productos")
-def get_reporte_productos(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
+def get_reporte_productos(
+    periodo: str = "ESTEMES",
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     start_date, end_date = get_date_range(periodo)
     results = db.query(
         Producto.name,
@@ -147,13 +167,13 @@ def get_reporte_productos(periodo: str = "ESTEMES", db: Session = Depends(get_db
     ).order_by(
         func.sum(DetallePedido.quantity).desc()
     ).all()
-    
+
     products_report = []
     for r in results:
         recaudacion = Decimal(str(r.vendidos)) * Decimal(str(r.price))
         costo_promedio = Decimal(str(r.price)) * Decimal("0.40")
         margen_unitario = Decimal(str(r.price)) - costo_promedio
-        
+
         products_report.append({
             "name": r.name,
             "category": r.categoria,
@@ -163,13 +183,17 @@ def get_reporte_productos(periodo: str = "ESTEMES", db: Session = Depends(get_db
             "cost_unit": costo_promedio,
             "margin_unit": margen_unitario
         })
-        
+
 
     return products_report
 
 # --- ENDPOINT PARA FLUJO HORARIO Y MÉTODOS DE PAGO ---
 @router.get("/reporte-flujo")
-def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
+def get_reporte_flujo(
+    periodo: str = "ESTEMES",
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     start_date, end_date = get_date_range(periodo)
     tarjeta_count = db.query(HistorialVenta).filter(
         HistorialVenta.payment_method == "TARJETA",
@@ -182,22 +206,22 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
         HistorialVenta.date <= end_date
     ).count()
     total = tarjeta_count + efectivo_count
-    
+
     tarjeta_pct = (tarjeta_count / total * 100) if total > 0 else 0.0
     efectivo_pct = (efectivo_count / total * 100) if total > 0 else 0.0
-    
+
     sales = db.query(HistorialVenta).filter(
         HistorialVenta.date >= start_date,
         HistorialVenta.date <= end_date
     ).all()
-    
+
     bloques = []
     # Calcular bloques reales desde la base de datos
     b1_sales = [s for s in sales if datetime.time(7, 0) <= s.hour < datetime.time(10, 0)]
     b2_sales = [s for s in sales if datetime.time(10, 0) <= s.hour < datetime.time(13, 0)]
     b3_sales = [s for s in sales if datetime.time(13, 0) <= s.hour < datetime.time(16, 0)]
     b4_sales = [s for s in sales if datetime.time(16, 0) <= s.hour <= datetime.time(23, 59) or datetime.time(0, 0) <= s.hour < datetime.time(7, 0)]
-    
+
     ventas_bloques = [
         ("07:00 AM - 10:00 AM (Apertura y Desayunos)", b1_sales),
         ("10:00 AM - 01:00 PM (Hora Valle Mañana)", b2_sales),
@@ -207,7 +231,7 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
     for label, block_sales in ventas_bloques:
         pedidos_count = len(block_sales)
         volumen = sum(Decimal(str(s.total_paid)) for s in block_sales)
-        
+
         if pedidos_count >= 10:
             estado = "TRÁFICO CRÍTICO"
         elif pedidos_count >= 5:
@@ -216,13 +240,13 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
             estado = "FLUJO MODERADO"
         else:
             estado = "BAJO FLUJO"
-            
+
         mesa_activa = "N/A"
         if block_sales:
             from collections import Counter
             mesa_counts = Counter(s.table_name for s in block_sales)
             mesa_activa = mesa_counts.most_common(1)[0][0]
-            
+
         bloques.append({
             "periodo": label,
             "pedidos": pedidos_count,
@@ -231,7 +255,7 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
             "mesa_activa": mesa_activa,
             "estado": estado
         })
-            
+
     # Calcular origen de pedidos
     total_orders = db.query(Pedido).join(HistorialVenta, HistorialVenta.order_id == Pedido.id).filter(
         HistorialVenta.date >= start_date,
@@ -243,10 +267,10 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
         HistorialVenta.date <= end_date
     ).count()
     caja_orders = total_orders - expo_orders
-    
+
     expo_pct = round((expo_orders / total_orders * 100), 1) if total_orders > 0 else 0.0
     caja_pct = round((caja_orders / total_orders * 100), 1) if total_orders > 0 else 0.0
-    
+
     return {
         "metodos_pago": {
             "tarjeta_porcentaje": round(tarjeta_pct, 1),
@@ -263,39 +287,34 @@ def get_reporte_flujo(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
         "bloques": bloques
     }
 
-from typing import Optional
-from fastapi import Query
-from fastapi.responses import FileResponse
-import os
-import tempfile
-import pandas as pd
-from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.lib import colors
 
 # === RECOVERED AND NEW ENDPOINTS ===
 
 @router.get("/kpis")
-def get_kpis(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def get_kpis(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query_sales = db.query(func.sum(HistorialVenta.total_paid))
     query_orders = db.query(Pedido).join(HistorialVenta, Pedido.id == HistorialVenta.order_id)
-    
+
     if start_date:
         query_sales = query_sales.filter(HistorialVenta.date >= start_date)
         query_orders = query_orders.filter(HistorialVenta.date >= start_date)
     if end_date:
         query_sales = query_sales.filter(HistorialVenta.date <= end_date)
         query_orders = query_orders.filter(HistorialVenta.date <= end_date)
-        
+
     sales_sum = query_sales.scalar()
     ventas_del_dia = Decimal(str(sales_sum)) if sales_sum else Decimal("0.00")
-    
+
     tickets_emitidos = query_orders.count()
     ticket_promedio = (ventas_del_dia / tickets_emitidos) if tickets_emitidos > 0 else Decimal("0.00")
-    
+
     valor_inventario = db.query(func.sum(Producto.price * Producto.stock)).scalar() or Decimal("0.00")
-    
+
     return {
         "ventas_del_dia": ventas_del_dia,
         "tickets_emitidos": tickets_emitidos,
@@ -304,15 +323,20 @@ def get_kpis(start_date: Optional[str] = Query(None), end_date: Optional[str] = 
     }
 
 @router.get("/historial")
-def get_historial(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def get_historial(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(HistorialVenta)
     if start_date:
         query = query.filter(HistorialVenta.date >= start_date)
     if end_date:
         query = query.filter(HistorialVenta.date <= end_date)
-        
+
     ventas = query.order_by(HistorialVenta.ticket_id.desc()).all()
-    
+
     historial = []
     for v in ventas:
         pedido = db.query(Pedido).filter(Pedido.id == v.order_id).first()
@@ -323,9 +347,9 @@ def get_historial(start_date: Optional[str] = Query(None), end_date: Optional[st
             colab = db.query(Colaborador).filter(Colaborador.id == pedido.waiter_id).first()
             if colab:
                 mesero = colab.name
-                
+
         articulos = len(pedido.detalles) if pedido else 0
-        
+
         historial.append({
             "id": v.ticket_id,
             "order_id": v.order_id,
@@ -337,11 +361,16 @@ def get_historial(start_date: Optional[str] = Query(None), end_date: Optional[st
             "total": float(v.total_paid),
             "estado": pedido.status if pedido else "Completado"
         })
-        
+
     return {"historial": historial}
 
 @router.get("/pedidos/excel")
-def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_pedidos_excel(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(Pedido).join(HistorialVenta, Pedido.id == HistorialVenta.order_id)
     if start_date:
         query = query.filter(HistorialVenta.date >= start_date)
@@ -351,23 +380,21 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.chart import BarChart, PieChart, Reference
-    from openpyxl.chart.label import DataLabelList
-    from openpyxl.chart.marker import DataPoint
+    from openpyxl.chart import BarChart, Reference
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Reporte_Pedidos"
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = "A4"
-    
+
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
     center_align = Alignment(horizontal="center", vertical="center")
-    border = Border(left=Side(style='thin', color='d3b895'), 
-                    right=Side(style='thin', color='d3b895'), 
-                    top=Side(style='thin', color='d3b895'), 
+    border = Border(left=Side(style='thin', color='d3b895'),
+                    right=Side(style='thin', color='d3b895'),
+                    top=Side(style='thin', color='d3b895'),
                     bottom=Side(style='thin', color='d3b895'))
 
     from openpyxl.drawing.image import Image as ExcelImage
@@ -378,7 +405,7 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
         img.width = 80
         img.height = 80
         ws.add_image(img, 'A1')
-    
+
     ws.row_dimensions[1].height = 65
     ws.merge_cells('C1:D1')
     ws['C1'] = "Reporte de Pedidos"
@@ -386,7 +413,7 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
     ws['C1'].alignment = Alignment(horizontal="center", vertical="center")
 
     headers = ['ID Pedido', 'Mesa', 'Estado', 'Artículos']
-    
+
     for col_num, header in enumerate(headers, 1):
         cell = ws.cell(row=3, column=col_num, value=header)
         cell.font = header_font
@@ -394,7 +421,7 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
         cell.alignment = center_align
         cell.border = border
 
-    
+
     data = []
     for p in pedidos:
         mesa_txt = p.venta.table_name if p.venta and p.venta.table_name else (f"Mesa {p.mesa.number}" if p.mesa else "Mostrador")
@@ -420,7 +447,7 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
         chart.set_categories(Reference(ws, min_col=1, min_row=4, max_row=3 + len(data)))
         chart.legend = None
         ws.add_chart(chart, "F3")
-            
+
     from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
         max_length = 0
@@ -429,29 +456,33 @@ def exportar_pedidos_excel(start_date: Optional[str] = Query(None), end_date: Op
             try:
                 if len(str(cell.value)) > max_length:
                     max_length = len(str(cell.value))
-            except:
+            except Exception:
                 pass
         adjusted_width = (max_length + 4)
         ws.column_dimensions[column].width = adjusted_width
 
     file_path = os.path.join(tempfile.gettempdir(), "reporte_pedidos.xlsx")
     wb.save(file_path)
-    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename=\"reporte_pedidos.xlsx\""})
+    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=\"reporte_pedidos.xlsx\""})
 
 @router.get("/pedidos/pdf")
-def exportar_pedidos_pdf(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    from reportlab.lib.styles import ParagraphStyle
+def exportar_pedidos_pdf(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(Pedido).join(HistorialVenta, Pedido.id == HistorialVenta.order_id)
     if start_date:
         query = query.filter(HistorialVenta.date >= start_date)
     if end_date:
         query = query.filter(HistorialVenta.date <= end_date)
     pedidos = query.all()
-    
+
     file_path = os.path.join(tempfile.gettempdir(), "reporte_pedidos.pdf")
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Pedidos", author="Coffee-Code")
     elementos = []
-    
+
     elementos.extend(report_header("Reporte de pedidos", period_label(start_date, end_date)))
     elementos.append(kpi_cards([
         ("Pedidos", len(pedidos)),
@@ -467,19 +498,23 @@ def exportar_pedidos_pdf(start_date: Optional[str] = Query(None), end_date: Opti
         height=190,
     ))
     elementos.append(Spacer(1, 12))
-    
+
     data = [["ID Pedido", "Mesa", "Estado", "Artículos"]]
     for p in pedidos:
         mesa_txt = p.venta.table_name if p.venta and p.venta.table_name else (f"Mesa {p.mesa.number}" if p.mesa else "Mostrador")
         data.append([str(p.id), mesa_txt, str(p.status), str(len(p.detalles))])
-        
+
     t = styled_table(data, col_widths=[80, 150, 150, 100])
     elementos.append(t)
     doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_pedidos.pdf\""})
 
 @router.get("/productos/excel")
-def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_productos_excel(
+    categoria: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(Producto)
     if categoria and categoria != "ALL":
         query = query.join(Categoria).filter(Categoria.name == categoria)
@@ -498,14 +533,14 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
     ws.title = "Datos_Productos"
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = "A4"
-    
+
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
     center_align = Alignment(horizontal="center", vertical="center")
-    border = Border(left=Side(style='thin', color='d3b895'), 
-                    right=Side(style='thin', color='d3b895'), 
-                    top=Side(style='thin', color='d3b895'), 
+    border = Border(left=Side(style='thin', color='d3b895'),
+                    right=Side(style='thin', color='d3b895'),
+                    top=Side(style='thin', color='d3b895'),
                     bottom=Side(style='thin', color='d3b895'))
 
     from openpyxl.drawing.image import Image as ExcelImage
@@ -516,7 +551,7 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
         img.width = 80
         img.height = 80
         ws.add_image(img, 'A1')
-    
+
     ws.row_dimensions[1].height = 65
     ws.merge_cells('C1:F1')
     ws['C1'] = "Reporte de Productos"
@@ -524,7 +559,7 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
     ws['C1'].alignment = Alignment(horizontal="center", vertical="center")
 
     headers = ['ID Producto', 'Nombre', 'Categoría', 'Precio', 'Stock', 'Valor inventario']
-    
+
     for col_num, header in enumerate(headers, 1):
         cell = ws.cell(row=3, column=col_num, value=header)
         cell.font = header_font
@@ -532,7 +567,7 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
         cell.alignment = center_align
         cell.border = border
 
-    
+
     data = []
     for p in productos:
         cat_name = p.categoria.name if p.categoria else "General"
@@ -619,7 +654,7 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
         dashboard.add_chart(value_chart, "T7")
     for column in range(1, 34):
         dashboard.column_dimensions[get_column_letter(column)].width = 12
-            
+
     for idx, col in enumerate(ws.columns, 1):
         max_length = 0
         column = get_column_letter(idx)
@@ -627,27 +662,30 @@ def exportar_productos_excel(categoria: Optional[str] = Query(None), db: Session
             try:
                 if len(str(cell.value)) > max_length:
                     max_length = len(str(cell.value))
-            except:
+            except Exception:
                 pass
         adjusted_width = (max_length + 4)
         ws.column_dimensions[column].width = adjusted_width
 
     file_path = os.path.join(tempfile.gettempdir(), "reporte_productos.xlsx")
     wb.save(file_path)
-    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename=\"reporte_productos.xlsx\""})
+    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=\"reporte_productos.xlsx\""})
 
 @router.get("/productos/pdf")
-def exportar_productos_pdf(categoria: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    from reportlab.lib.styles import ParagraphStyle
+def exportar_productos_pdf(
+    categoria: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(Producto)
     if categoria and categoria != "ALL":
         query = query.join(Categoria).filter(Categoria.name == categoria)
     productos = query.all()
-    
+
     file_path = os.path.join(tempfile.gettempdir(), "reporte_catalogo.pdf")
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Reporte Coffee-Code", author="Coffee-Code")
     elementos = []
-    
+
     total_value = sum(float(p.price) * int(p.stock or 0) for p in productos)
     low_stock = sum(1 for p in productos if int(p.stock or 0) <= 5)
     elementos.extend(report_header("Catálogo e inventario", f"Categoría: {categoria if categoria and categoria != 'ALL' else 'Todas'}"))
@@ -671,7 +709,7 @@ def exportar_productos_pdf(categoria: Optional[str] = Query(None), db: Session =
     for p in productos:
         cat_name = p.categoria.name if p.categoria else "General"
         data.append([str(p.id), p.name, cat_name, f"${p.price:.2f}", str(int(p.stock or 0)), f"${float(p.price) * int(p.stock or 0):,.2f}"])
-        
+
     t = styled_table(data, col_widths=[34, 145, 105, 65, 52, 82], font_size=7)
     elementos.append(t)
     doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
@@ -692,6 +730,7 @@ def exportar_kpis_excel(
     start_date: str = Query(..., description="Fecha inicial en formato AAAA-MM-DD"),
     end_date: str = Query(..., description="Fecha final en formato AAAA-MM-DD"),
     db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
 ):
     validate_kpi_report_range(start_date, end_date)
     kpis = get_kpis(start_date, end_date, db)
@@ -704,14 +743,14 @@ def exportar_kpis_excel(
     ws = wb.active
     ws.title = "Reporte_KPIs"
     ws.sheet_view.showGridLines = False
-    
+
     # Estilos
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
     center_align = Alignment(horizontal="center", vertical="center")
-    border = Border(left=Side(style='thin', color='d3b895'), 
-                    right=Side(style='thin', color='d3b895'), 
-                    top=Side(style='thin', color='d3b895'), 
+    border = Border(left=Side(style='thin', color='d3b895'),
+                    right=Side(style='thin', color='d3b895'),
+                    top=Side(style='thin', color='d3b895'),
                     bottom=Side(style='thin', color='d3b895'))
 
     from openpyxl.drawing.image import Image as ExcelImage
@@ -722,7 +761,7 @@ def exportar_kpis_excel(
         img.width = 80
         img.height = 80
         ws.add_image(img, 'A1')
-    
+
     ws.row_dimensions[1].height = 65
     ws.merge_cells('B1:C1')
     ws['B1'] = "Reporte de KPIs"
@@ -730,7 +769,7 @@ def exportar_kpis_excel(
     ws['B1'].alignment = Alignment(horizontal="center", vertical="center")
 
     headers = ['Métrica', 'Valor']
-    
+
     for col_num, header in enumerate(headers, 1):
         cell = ws.cell(row=3, column=col_num, value=header)
         cell.font = header_font
@@ -738,7 +777,7 @@ def exportar_kpis_excel(
         cell.alignment = center_align
         cell.border = border
 
-    
+
     data = [
         ["Ventas del Día", kpis['ventas_del_dia']],
         ["Tickets Emitidos", kpis['tickets_emitidos']],
@@ -766,7 +805,7 @@ def exportar_kpis_excel(
     chart.set_categories(Reference(ws, min_col=1, min_row=4, max_row=7))
     chart.legend = None
     ws.add_chart(chart, "D3")
-            
+
     from openpyxl.utils import get_column_letter
     for idx, col in enumerate(ws.columns, 1):
         max_length = 0
@@ -775,22 +814,22 @@ def exportar_kpis_excel(
             try:
                 if len(str(cell.value)) > max_length:
                     max_length = len(str(cell.value))
-            except:
+            except Exception:
                 pass
         adjusted_width = (max_length + 4)
         ws.column_dimensions[column].width = adjusted_width
 
     file_path = os.path.join(tempfile.gettempdir(), "reporte_kpis.xlsx")
     wb.save(file_path)
-    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename=\"reporte_kpis.xlsx\""})
+    return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=\"reporte_kpis.xlsx\""})
 
 @router.get("/kpis/pdf")
 def exportar_kpis_pdf(
     start_date: str = Query(..., description="Fecha inicial en formato AAAA-MM-DD"),
     end_date: str = Query(..., description="Fecha final en formato AAAA-MM-DD"),
     db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
 ):
-    from reportlab.lib.styles import ParagraphStyle
     validate_kpi_report_range(start_date, end_date)
     kpis = get_kpis(start_date, end_date, db)
     file_path = os.path.join(tempfile.gettempdir(), "reporte_kpis.pdf")
@@ -812,7 +851,7 @@ def exportar_kpis_pdf(
         height=205,
     ))
     elementos.append(Spacer(1, 13))
-    
+
     data = [
         ["Métrica", "Valor"],
         ["Ventas del Día", f"${kpis['ventas_del_dia']:.2f}"],
@@ -820,7 +859,7 @@ def exportar_kpis_pdf(
         ["Ticket Promedio", f"${kpis['ticket_promedio']:.2f}"],
         ["Valor de Inventario", f"${kpis['valor_inventario']:.2f}"]
     ]
-    
+
     t = styled_table(data, col_widths=[250, 250])
     elementos.append(t)
     doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
@@ -829,22 +868,25 @@ def exportar_kpis_pdf(
 
 
 @router.get("/pedidos/{pedido_id}/ticket/pdf")
-def exportar_ticket_pdf(pedido_id: int, db: Session = Depends(get_db)):
-    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-    from reportlab.lib import colors
+def exportar_ticket_pdf(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(get_current_user),
+):
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Spacer, Image
     from reportlab.lib.units import mm
     from xml.sax.saxutils import escape
-    
+
     pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    
+
     venta = db.query(HistorialVenta).filter(HistorialVenta.order_id == pedido_id).first()
     detalles = db.query(DetallePedido).filter(DetallePedido.order_id == pedido_id).all()
     productos = {p.id: p for p in db.query(Producto).all()}
-    
+
     temp_file = tempfile.NamedTemporaryFile(prefix=f"ticket_{pedido_id}_", suffix=".pdf", delete=False)
     file_path = temp_file.name
     temp_file.close()
@@ -1004,10 +1046,17 @@ def exportar_ticket_pdf(pedido_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/historial/excel")
-def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_historial_excel(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(HistorialVenta)
-    if start_date: query = query.filter(HistorialVenta.date >= start_date)
-    if end_date: query = query.filter(HistorialVenta.date <= end_date)
+    if start_date:
+        query = query.filter(HistorialVenta.date >= start_date)
+    if end_date:
+        query = query.filter(HistorialVenta.date <= end_date)
     ventas = query.order_by(desc(HistorialVenta.date), desc(HistorialVenta.hour)).all()
 
     from openpyxl import Workbook
@@ -1019,7 +1068,7 @@ def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: 
     ws.title = "Datos_Ventas"
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = "A4"
-    
+
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
     center_align = Alignment(horizontal="center", vertical="center")
@@ -1033,7 +1082,7 @@ def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: 
         img.width = 80
         img.height = 80
         ws.add_image(img, 'A1')
-    
+
     ws.row_dimensions[1].height = 65
     ws.merge_cells('C1:F1')
     ws['C1'] = "Reporte de Historial de Ventas"
@@ -1145,37 +1194,47 @@ def exportar_historial_excel(start_date: Optional[str] = Query(None), end_date: 
         column = get_column_letter(idx)
         for cell in col:
             try:
-                if len(str(cell.value)) > max_length: max_length = len(str(cell.value))
-            except: pass
+                if len(str(cell.value)) > max_length:
+                    max_length = len(str(cell.value))
+            except Exception:
+                pass
         adjusted_width = (max_length + 2)
         ws.column_dimensions[column].width = adjusted_width
 
-    import tempfile, os
+    import tempfile
+    import os
     file_path = os.path.join(tempfile.gettempdir(), "historial_ventas.xlsx")
     wb.save(file_path)
     return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=historial_ventas.xlsx"})
 
 
 @router.get("/historial/pdf")
-def exportar_historial_pdf(start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def exportar_historial_pdf(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     query = db.query(HistorialVenta)
-    if start_date: query = query.filter(HistorialVenta.date >= start_date)
-    if end_date: query = query.filter(HistorialVenta.date <= end_date)
+    if start_date:
+        query = query.filter(HistorialVenta.date >= start_date)
+    if end_date:
+        query = query.filter(HistorialVenta.date <= end_date)
     ventas = query.order_by(desc(HistorialVenta.date), desc(HistorialVenta.hour)).all()
 
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter, landscape
+    from reportlab.lib.pagesizes import landscape
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    
-    import tempfile, os
+    from reportlab.lib.styles import getSampleStyleSheet
+
+    import tempfile
+    import os
     file_path = os.path.join(tempfile.gettempdir(), "historial_ventas.pdf")
     doc = SimpleDocTemplate(file_path, pagesize=landscape(letter), rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
-    
+
     styles = getSampleStyleSheet()
     elementos = []
-    
-    
+
+
     elementos.extend(report_header("Historial de ventas", period_label(start_date, end_date)))
     total_sales = sum(float(v.total_paid or 0) for v in ventas)
     elementos.append(kpi_cards([
@@ -1198,9 +1257,9 @@ def exportar_historial_pdf(start_date: Optional[str] = Query(None), end_date: Op
     charts.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     elementos.append(charts)
     elementos.append(Spacer(1, 12))
-    
+
     data = [['ID', 'Fecha y Hora', 'Cliente', 'Mesa', 'Mesero', 'Artículos', 'Total', 'Estado']]
-    
+
     for v in ventas:
         pedido = db.query(Pedido).filter(Pedido.id == v.order_id).first()
         cliente = "Público en General"
@@ -1209,24 +1268,28 @@ def exportar_historial_pdf(start_date: Optional[str] = Query(None), end_date: Op
         estado = pedido.status if pedido else "PAGADO"
         dt_str = f"{v.date.strftime('%Y-%m-%d')}\n{v.hour.strftime('%H:%M:%S')}"
         data.append([str(v.ticket_id), Paragraph(dt_str, styles["Normal"]), cliente, mesa, mesero, str(len(pedido.detalles) if pedido else 0), f"${v.total_paid:.2f}", estado])
-    
+
     t = styled_table(data, col_widths=[40, 90, 110, 60, 110, 60, 80, 80], font_size=7)
-            
+
     elementos.append(t)
     doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=historial_ventas.pdf"})
 
 
 @router.get("/pedidos/{pedido_id}/detalles")
-def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
+def get_pedido_detalles(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(get_current_user),
+):
     pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    
+
     venta = db.query(HistorialVenta).filter(HistorialVenta.order_id == pedido_id).first()
     detalles = db.query(DetallePedido).filter(DetallePedido.order_id == pedido_id).all()
     productos = {p.id: p for p in db.query(Producto).all()}
-    
+
     items = []
     for d in detalles:
         p = productos.get(d.product_id)
@@ -1237,14 +1300,14 @@ def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
                 "precio": float(p.price),
                 "importe": float(p.price) * int(d.quantity)
             })
-            
+
     cliente = "Público en General"
     mesa = venta.table_name if venta else (f"Mesa {pedido.mesa.number}" if pedido.mesa else "Mostrador")
     mesero = pedido.waiter.name if pedido.waiter else "Caja"
-    
+
     tips = venta.tips if venta and venta.tips is not None else 0.0
     total_paid = venta.total_paid if venta and venta.total_paid is not None else sum(i["importe"] for i in items)
-    
+
     return {
         "id_venta": venta.ticket_id if venta else pedido.id,
         "fecha": str(venta.date) if venta else "",
@@ -1261,33 +1324,37 @@ def get_pedido_detalles(pedido_id: int, db: Session = Depends(get_db)):
     }
 
 @router.get("/graficas/excel")
-def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
+def exportar_graficas_excel(
+    periodo: str = "ESTEMES",
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.chart import BarChart, LineChart, Reference
     import tempfile
     import os
-    
+
     fin_data = get_reporte_financiero(periodo, db)
     prod_data = get_reporte_productos(periodo, db)
     if periodo == "ESTEMES" and not prod_data and float(fin_data.get("ventas_brutas", 0) or 0) == 0:
         periodo = "ULTIMOSTRINTA"
         fin_data = get_reporte_financiero(periodo, db)
         prod_data = get_reporte_productos(periodo, db)
-    
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Datos_Financieros"
     ws.sheet_view.showGridLines = False
-    
+
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="90694a", end_color="90694a", fill_type="solid")
     center_align = Alignment(horizontal="center", vertical="center")
-    border = Border(left=Side(style='thin', color='d3b895'), 
-                    right=Side(style='thin', color='d3b895'), 
-                    top=Side(style='thin', color='d3b895'), 
+    border = Border(left=Side(style='thin', color='d3b895'),
+                    right=Side(style='thin', color='d3b895'),
+                    top=Side(style='thin', color='d3b895'),
                     bottom=Side(style='thin', color='d3b895'))
-                    
+
     ws.append(["Periodo", "Ventas cobradas (MXN)", "Tickets emitidos", "Ticket promedio (MXN)"])
     for col_num in range(1, 5):
         cell = ws.cell(row=1, column=col_num)
@@ -1295,7 +1362,7 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
         cell.fill = header_fill
         cell.alignment = center_align
         cell.border = border
-        
+
     for idx, s in enumerate(fin_data['semanas'], 2):
         ws.cell(row=idx, column=1, value=s['periodo'])
         ws.cell(row=idx, column=2, value=float(s['ventas_brutas']))
@@ -1303,7 +1370,7 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
         ws.cell(row=idx, column=4, value=float(s['ticket_promedio']))
         ws.cell(row=idx, column=2).number_format = '$#,##0.00'
         ws.cell(row=idx, column=4).number_format = '$#,##0.00'
-        
+
     ws2 = wb.create_sheet(title="Datos_Productos")
     ws2.sheet_view.showGridLines = False
     ws2.append(["Producto", "Categoría", "Unidades Vendidas", "Recaudación"])
@@ -1313,7 +1380,7 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
         cell.fill = header_fill
         cell.alignment = center_align
         cell.border = border
-        
+
     for idx, p in enumerate(prod_data[:10], 2):
         ws2.cell(row=idx, column=1, value=p['name'])
         ws2.cell(row=idx, column=2, value=p['category'])
@@ -1389,29 +1456,32 @@ def exportar_graficas_excel(periodo: str = "ESTEMES", db: Session = Depends(get_
         dashboard.add_chart(product_chart, "A25")
     for column in range(1, 16):
         dashboard.column_dimensions[__import__('openpyxl').utils.get_column_letter(column)].width = 13
-        
+
     file_path = os.path.join(tempfile.gettempdir(), "reporte_graficas.xlsx")
     wb.save(file_path)
     return FileResponse(file_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=\"reporte_graficas.xlsx\""})
 
 
 @router.get("/graficas/pdf")
-def exportar_graficas_pdf(periodo: str = "ESTEMES", db: Session = Depends(get_db)):
-    from reportlab.lib.styles import ParagraphStyle
+def exportar_graficas_pdf(
+    periodo: str = "ESTEMES",
+    db: Session = Depends(get_db),
+    current_user: Colaborador = Depends(require_roles("ADMINISTRADOR")),
+):
     import tempfile
     import os
-    
+
     fin_data = get_reporte_financiero(periodo, db)
     prod_data = get_reporte_productos(periodo, db)
     if periodo == "ESTEMES" and not prod_data and float(fin_data.get("ventas_brutas", 0) or 0) == 0:
         periodo = "ULTIMOSTRINTA"
         fin_data = get_reporte_financiero(periodo, db)
         prod_data = get_reporte_productos(periodo, db)
-    
+
     file_path = os.path.join(tempfile.gettempdir(), "reporte_graficas.pdf")
     doc = SimpleDocTemplate(file_path, rightMargin=30, leftMargin=30, topMargin=50, bottomMargin=50, title="Reporte Gráficas", author="Coffee-Code")
     elementos = []
-    
+
     elementos.extend(report_header("Ventas y actividad", period_label(periodo=periodo)))
     elementos.append(kpi_cards([
         ("Ventas cobradas", f"${float(fin_data['ventas_brutas']):,.2f}"),
@@ -1441,11 +1511,11 @@ def exportar_graficas_pdf(periodo: str = "ESTEMES", db: Session = Depends(get_db
     data_fin = [["Periodo", "Ventas cobradas", "Tickets", "Ticket promedio"]]
     for s in fin_data['semanas']:
         data_fin.append([s['periodo'], f"${s['ventas_brutas']:.2f}", str(s['tickets']), f"${s['ticket_promedio']:.2f}"])
-        
+
     t_fin = styled_table(data_fin, col_widths=[130, 130, 100, 140], font_size=7)
     elementos.append(t_fin)
     elementos.append(Spacer(1, 30))
-    
+
     elementos.append(bar_chart(
         "Top productos por unidades vendidas",
         [p['name'] for p in prod_data[:10]],
@@ -1454,13 +1524,13 @@ def exportar_graficas_pdf(periodo: str = "ESTEMES", db: Session = Depends(get_db
         height=205,
     ))
     elementos.append(Spacer(1, 12))
-    
+
     data_prod = [["Producto", "Categoría", "Unidades Vendidas", "Recaudación"]]
     for p in prod_data[:10]:
         data_prod.append([p['name'], p['category'], str(p['units_sold']), f"${p['revenue']:.2f}"])
-        
+
     t_prod = styled_table(data_prod, col_widths=[150, 100, 100, 100], font_size=7)
     elementos.append(t_prod)
-    
+
     doc.build(elementos, onFirstPage=page_footer, onLaterPages=page_footer)
     return FileResponse(file_path, media_type="application/pdf", headers={"Content-Disposition": "inline; filename=\"reporte_graficas.pdf\""})
